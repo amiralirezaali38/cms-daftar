@@ -95,8 +95,12 @@ func main() {
 
 	api := app.Group("/api/v1")
 
+	limiterMax := 40
+	if cfg.AppEnv != "production" {
+		limiterMax = 400
+	}
 	authLimiter := limiter.New(limiter.Config{
-		Max:        40,
+		Max:        limiterMax,
 		Expiration: 1 * time.Minute,
 		KeyGenerator: func(c *fiber.Ctx) string {
 			return middleware.GetRealIP(c)
