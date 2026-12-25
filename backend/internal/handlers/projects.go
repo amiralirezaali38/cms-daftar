@@ -761,6 +761,24 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 		return db.Order("order_index ASC, created_at ASC")
 	}).First(&project, "id = ?", projectID).Error
 
+	// Auto-publish latest PLAN drawing to client when entering "تایید کارفرما" & warn if missing
+	clientPlanWarning := ""
+	if project.BallInCourt == models.OwnerClient {
+		var planDoc models.DrawingDocument
+		if err := h.db.Where("project_id = ? AND category = ?", projectID, models.CatPlan).
+			Order("created_at DESC").First(&planDoc).Error; err == nil {
+			if planDoc.Visibility != models.VisClient || planDoc.Status == models.DocDraft {
+				planDoc.Visibility = models.VisClient
+				if planDoc.Status == models.DocDraft {
+					planDoc.Status = models.DocPendingReview
+				}
+				_ = h.db.Save(&planDoc).Error
+			}
+		} else {
+			clientPlanWarning = "هنوز نقشه معماری فاز ۱ آپلود نشده است. لطفاً نقشه را آپلود کنید تا در لابی کارفرما نمایش داده شود."
+		}
+	}
+
 	// Send SMS notification whenever the ball transitions to client (explicit OR auto-activated next step like «تایید کارفرما»)
 	if h.sms != nil && (movedToClient || (!wasWaitingClient && project.BallInCourt == models.OwnerClient)) && project.ClientPhone != "" {
 		_, _ = h.sms.Send(&project.ID, project.ClientPhone, "CLIENT", "BALL_TO_CLIENT", true)
@@ -770,7 +788,11 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 		_, _ = h.sms.Send(&project.ID, project.ClientPhone, "CLIENT", "PROJECT_COMPLETED", true)
 	}
 
-	return c.JSON(fiber.Map{"project": project, "step": step})
+	resp := fiber.Map{"project": project, "step": step}
+	if clientPlanWarning != "" {
+		resp["warning"] = clientPlanWarning
+	}
+	return c.JSON(resp)
 }
 
 func isStepSequentiallyLocked(steps []models.ProjectStep, targetIdx int) (bool, string) {

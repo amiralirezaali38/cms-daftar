@@ -718,12 +718,17 @@ function StepCard({
     try {
       const fd = new FormData();
       fd.append("file", file);
-      fd.append("title", `${step.title} — ${file.name}`);
+      const isClientApproval = step.requires_client_approval || step.title.includes("تایید کارفرما");
+      fd.append("title", isClientApproval ? `نقشه معماری فاز ۱ — ${file.name}` : `${step.title} — ${file.name}`);
       fd.append("category", step.title.includes("سازه") ? "STRUCTURAL" : step.title.includes("مکانیک") ? "MECHANICAL" : step.title.includes("برق") ? "ELECTRICAL" : step.title.includes("پروانه") ? "PERMIT" : "PLAN");
       fd.append("visibility", "CLIENT");
       fd.append("step_id", step.id);
       await api.uploadDocument(projectId, fd);
-      onUploaded(`فایل «${file.name}» مستقیم برای مرحله «${step.title}» آپلود شد.`);
+      onUploaded(
+        isClientApproval
+          ? `نقشه معماری فاز ۱ («${file.name}») برای بررسی و تایید به لابی کارفرما ارسال شد.`
+          : `فایل «${file.name}» مستقیم برای مرحله «${step.title}» آپلود شد.`
+      );
     } finally {
       setInlineUploading(false);
     }

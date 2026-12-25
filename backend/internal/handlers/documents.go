@@ -245,6 +245,13 @@ func (h *DocumentHandler) CreateDocument(c *fiber.Ctx) error {
 				}
 			}
 		}
+		// If a Phase 1 PLAN drawing is uploaded with CLIENT visibility, ensure client lobby shows it as PENDING_REVIEW
+		if category == models.CatPlan && visibility == models.VisClient {
+			_ = tx.Model(&models.ProjectStep{}).
+				Where("project_id = ? AND (requires_client_approval = ? OR title LIKE ?) AND status = ?",
+					projectID, true, "%تایید کارفرما%", models.StepStatusPending).
+				Update("status", models.StepStatusInProgress).Error
+		}
 		return nil
 	})
 	if err != nil {
