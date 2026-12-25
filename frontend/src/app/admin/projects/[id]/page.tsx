@@ -526,13 +526,19 @@ export default function ProjectDetailPage() {
         <div className="space-y-3">
           {(project.steps || []).map((step, idx, all) => {
             const isDone = (s: ProjectStep) => s.status === "COMPLETED" || s.status === "SKIPPED";
+            const engIdx = all.findIndex((s) => s.title.includes("نظام مهندسی"));
+            const isFinalPermit = step.title.includes("صدور پروانه");
+            const unlockedAfterEng = engIdx !== -1 && isDone(all[engIdx]) && idx > engIdx && !isFinalPermit;
+
             let seqBlocker: string | null = null;
-            for (let i = 0; i < idx; i++) {
-              const prev = all[i];
-              if (step.is_parallel && prev.is_parallel) continue;
-              if (!isDone(prev)) {
-                seqBlocker = prev.title;
-                break;
+            if (!unlockedAfterEng) {
+              for (let i = 0; i < idx; i++) {
+                const prev = all[i];
+                if (step.is_parallel && prev.is_parallel) continue;
+                if (!isDone(prev)) {
+                  seqBlocker = prev.title;
+                  break;
+                }
               }
             }
             return (

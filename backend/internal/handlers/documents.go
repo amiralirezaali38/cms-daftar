@@ -647,9 +647,6 @@ func (h *DocumentHandler) ReviewClientKYC(c *fiber.Ctx) error {
 	if err := h.db.Preload("Versions").First(&doc, "id = ?", docID).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "مدرک یافت نشد"})
 	}
-	if doc.Category != models.CatClientDoc {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "این عملیات فقط برای مدارک ارسالی کارفرما مجاز است"})
-	}
 
 	if action == "APPROVE" {
 		err = h.db.Transaction(func(tx *gorm.DB) error {

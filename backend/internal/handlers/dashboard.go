@@ -83,13 +83,15 @@ func (h *DashboardHandler) Stats(c *fiber.Ctx) error {
 }
 
 type NotificationItem struct {
-	ID         string `json:"id"`
-	Type       string `json:"type"` // PARTNER_SUBMITTED | CLIENT_APPROVED | CLIENT_REVISION | DRAFT_PENDING
-	Title      string `json:"title"`
-	Message    string `json:"message"`
-	ProjectID  string `json:"project_id"`
-	Href       string `json:"href"`
-	CreatedAt  string `json:"created_at"`
+	ID           string `json:"id"`
+	Type         string `json:"type"` // PARTNER_SUBMITTED | CLIENT_APPROVED | CLIENT_REVISION | CLIENT_DOC_UPLOADED | DRAFT_PENDING
+	Title        string `json:"title"`
+	Message      string `json:"message"`
+	ProjectID    string `json:"project_id"`
+	ProjectCode  string `json:"project_code"`
+	ProjectTitle string `json:"project_title"`
+	Href         string `json:"href"`
+	CreatedAt    string `json:"created_at"`
 }
 
 func (h *DashboardHandler) getReadNotifMap() map[string]bool {
@@ -129,14 +131,17 @@ func (h *DashboardHandler) Notifications(c *fiber.Ctx) error {
 	readMap := h.getReadNotifMap()
 	items := make([]NotificationItem, 0)
 
-	// Build set of closed (COMPLETED / ARCHIVED) project IDs to suppress their notifications
+	// Build lookup map of projects (for folder titles and closed-project suppression)
 	closedProjects := make(map[string]bool)
-	var closedIDs []string
-	_ = h.db.Model(&models.Project{}).
-		Where("status IN ?", []models.ProjectStatus{models.ProjectStatusCompleted, models.ProjectStatusArchived}).
-		Pluck("id", &closedIDs).Error
-	for _, cid := range closedIDs {
-		closedProjects[cid] = true
+	projectMeta := make(map[string]struct{ Code, Title string })
+	var allProjects []models.Project
+	_ = h.db.Select("id, code, title, status").Find(&allProjects).Error
+	for _, p := range allProjects {
+		pid := p.ID.String()
+		projectMeta[pid] = struct{ Code, Title string }{Code: p.Code, Title: p.Title}
+		if p.Status == models.ProjectStatusCompleted || p.Status == models.ProjectStatusArchived {
+			closedProjects[pid] = true
+		}
 	}
 
 	// 1. Partner assignments submitted and awaiting architect review
@@ -213,6 +218,10 @@ func (h *DashboardHandler) Notifications(c *fiber.Ctx) error {
 	unread := make([]NotificationItem, 0, len(items))
 	for _, it := range items {
 		if !readMap[it.ID] && !closedProjects[it.ProjectID] {
+			if pm, ok := projectMeta[it.ProjectID]; ok {
+				it.ProjectCode = pm.Code
+				it.ProjectTitle = pm.Title
+			}
 			unread = append(unread, it)
 		}
 	}

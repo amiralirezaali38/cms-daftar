@@ -7,8 +7,12 @@ import {
   Bell,
   Building2,
   CalendarCheck,
+  ChevronDown,
+  ChevronLeft,
   Clock,
+  Folder,
   FolderKanban,
+  FolderOpen,
   Loader2,
   Plus,
   Star,
@@ -24,6 +28,8 @@ interface DashNotif {
   title: string;
   message: string;
   project_id: string;
+  project_code?: string;
+  project_title?: string;
   href: string;
   created_at: string;
 }
@@ -31,6 +37,7 @@ interface DashNotif {
 export default function AdminDashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [notifs, setNotifs] = useState<DashNotif[]>([]);
+  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -130,14 +137,25 @@ export default function AdminDashboardPage() {
         </section>
       )}
 
-      {/* Color-Coded Dismissible Notifications Grouped by Project (non-green only) */}
+      {/* Color-Coded Notifications Organized as Collapsible Project Folders */}
       {notifs.length > 0 && (
         <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
-            <Bell className="w-5 h-5 text-amber-600" />
-            <h3>اعلان‌های نیازمند بررسی ({notifs.length})</h3>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+              <Bell className="w-5 h-5 text-amber-600" />
+              <h3>پوشه‌های اعلانات پروژه‌ها ({notifs.length} اعلان خوانده‌نشده)</h3>
+            </div>
+            {typeof window !== "undefined" && "Notification" in window && Notification.permission === "default" && (
+              <button
+                type="button"
+                onClick={() => Notification.requestPermission().catch(() => {})}
+                className="text-[11px] font-semibold px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100 cursor-pointer"
+              >
+                فعال‌سازی اعلان دسکتاپ
+              </button>
+            )}
           </div>
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {Object.entries(
               notifs.reduce<Record<string, DashNotif[]>>((acc, n) => {
                 const key = n.project_id || "general";
@@ -145,38 +163,68 @@ export default function AdminDashboardPage() {
                 acc[key].push(n);
                 return acc;
               }, {})
-            ).map(([prjKey, list]) => (
-              <div key={prjKey} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
-                <div className="text-[11px] font-bold text-slate-500">
-                  مربوط به پروژه ({list.length} اعلان)
+            ).map(([prjKey, list]) => {
+              const isOpen = Boolean(openFolders[prjKey]);
+              const folderLabel =
+                list[0]?.project_code || list[0]?.project_title
+                  ? `${list[0].project_code || ""} ${list[0].project_title ? `— ${list[0].project_title}` : ""}`.trim()
+                  : "اعلان‌های عمومی";
+              return (
+                <div key={prjKey} className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setOpenFolders((prev) => ({ ...prev, [prjKey]: !isOpen }))}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3 hover:bg-slate-100 transition cursor-pointer text-right"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {isOpen ? (
+                        <FolderOpen className="w-5 h-5 text-amber-600 shrink-0" />
+                      ) : (
+                        <Folder className="w-5 h-5 text-amber-500 shrink-0" />
+                      )}
+                      <span className="text-sm font-bold text-slate-900 truncate">{folderLabel}</span>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700 shrink-0">
+                        {list.length} اعلان
+                      </span>
+                    </div>
+                    {isOpen ? (
+                      <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                    ) : (
+                      <ChevronLeft className="w-4 h-4 text-slate-500 shrink-0" />
+                    )}
+                  </button>
+                  {isOpen && (
+                    <div className="p-3 pt-1 space-y-2 border-t border-slate-200/70 bg-white">
+                      {list.map((n) => {
+                        const cardColor =
+                          n.type === "CLIENT_REVISION"
+                            ? "bg-red-50 border-red-300 text-red-900"
+                            : n.type === "CLIENT_DOC_UPLOADED"
+                            ? "bg-blue-50 border-blue-300 text-blue-900"
+                            : "bg-amber-50 border-amber-300 text-amber-900";
+                        return (
+                          <Link
+                            key={n.id}
+                            href={n.href || "/admin/projects"}
+                            onClick={() => {
+                              api.markNotificationRead(n.id).catch(() => {});
+                              setNotifs((prev) => prev.filter((x) => x.id !== n.id));
+                            }}
+                            className={`block border rounded-xl p-3.5 transition hover:shadow-sm ${cardColor}`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold">{n.title}</span>
+                              <span className="text-[11px] font-mono opacity-75">{n.created_at}</span>
+                            </div>
+                            <p className="text-xs mt-1 opacity-90">{n.message}</p>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                {list.map((n) => {
-                  const cardColor =
-                    n.type === "CLIENT_REVISION"
-                      ? "bg-red-50 border-red-300 text-red-900"
-                      : n.type === "CLIENT_DOC_UPLOADED"
-                      ? "bg-blue-50 border-blue-300 text-blue-900"
-                      : "bg-amber-50 border-amber-300 text-amber-900";
-                  return (
-                    <Link
-                      key={n.id}
-                      href={n.href || "/admin/projects"}
-                      onClick={() => {
-                        api.markNotificationRead(n.id).catch(() => {});
-                        setNotifs((prev) => prev.filter((x) => x.id !== n.id));
-                      }}
-                      className={`block border rounded-xl p-3.5 transition hover:shadow-sm ${cardColor}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold">{n.title}</span>
-                        <span className="text-[11px] font-mono opacity-75">{n.created_at}</span>
-                      </div>
-                      <p className="text-xs mt-1 opacity-90">{n.message}</p>
-                    </Link>
-                  );
-                })}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

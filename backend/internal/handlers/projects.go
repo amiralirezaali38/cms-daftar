@@ -780,10 +780,26 @@ func isStepSequentiallyLocked(steps []models.ProjectStep, targetIdx int) (bool, 
 	isDone := func(st models.StepStatus) bool {
 		return st == models.StepStatusCompleted || st == models.StepStatusSkipped
 	}
+
+	// Find the "نظام مهندسی" step index (if present in this template)
+	engIdx := -1
+	for i, s := range steps {
+		if strings.Contains(s.Title, "نظام مهندسی") {
+			engIdx = i
+			break
+		}
+	}
+
+	// RULE: Once "تاییدیه نظام مهندسی" is completed, ALL steps after it are UNLOCKED in parallel
+	// EXCEPT the final permit step ("صدور پروانه"), which stays locked until prior steps finish.
+	isFinalPermit := strings.Contains(target.Title, "صدور پروانه")
+	if engIdx != -1 && isDone(steps[engIdx].Status) && targetIdx > engIdx && !isFinalPermit {
+		return false, ""
+	}
+
 	for i := 0; i < targetIdx; i++ {
 		prev := steps[i]
 		if target.IsParallel && prev.IsParallel {
-			// Parallel discipline steps (سازه/مکانیک/برق) do not block each other
 			continue
 		}
 		if !isDone(prev.Status) {

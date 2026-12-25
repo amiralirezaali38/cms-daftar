@@ -31,6 +31,7 @@ import {
 import { api, type UserProfile } from "@/lib/api";
 import { DEFAULT_SYSTEM_SETTINGS, type SystemSettings } from "@/lib/settings";
 import ProductTourAutoStart, { startProductTour } from "@/components/ProductTour";
+import LiveNotifications from "@/components/LiveNotifications";
 
 interface NavItem {
   href: string;
@@ -394,6 +395,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           )}
         </main>
       </div>
+      <LiveNotifications />
       <ProductTourAutoStart settings={settings} />
     </div>
   );

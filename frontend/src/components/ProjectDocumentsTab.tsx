@@ -285,6 +285,19 @@ export default function ProjectDocumentsTab({
                         <span>نمایش و پین‌ها</span>
                       </button>
 
+                      {doc.status === "PENDING_REVIEW" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.reviewClientKYC(doc.id, "APPROVE");
+                            await loadDocs();
+                          }}
+                          className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 cursor-pointer"
+                        >
+                          <span>تایید و ادامه مرحله</span>
+                        </button>
+                      )}
+
                       {(permitApproved || doc.category === "PERMIT") && (
                         <button
                           type="button"

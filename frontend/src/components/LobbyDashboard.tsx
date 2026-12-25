@@ -42,6 +42,7 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
   const [rejectDoc, setRejectDoc] = useState<DrawingDocument | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [submittingReview, setSubmittingReview] = useState(false);
+  const [feedbackModal, setFeedbackModal] = useState<{ kind: "APPROVED" | "REVISION"; title: string; text: string } | null>(null);
 
   // Client doc upload
   const [docTitle, setDocTitle] = useState("");
@@ -99,6 +100,11 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
     try {
       await api.lobbyReviewDocument(doc.id, "APPROVED", "");
       setNotice(`نقشه «${doc.title}» با موفقیت تایید نهایی شد.`);
+      setFeedbackModal({
+        kind: "APPROVED",
+        title: "تایید شما با موفقیت ثبت شد",
+        text: `نقشه «${doc.title}» تایید نهایی شد، واترمارک آن برداشته شد و مرحله بعدی پرونده به‌صورت خودکار برای دفتر فنی فعال گردید.`,
+      });
       await loadLobby();
     } catch (err) {
       setError(err instanceof Error ? err.message : "خطا در ثبت تایید");
@@ -115,11 +121,15 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
     setSubmittingReview(true);
     try {
       const res = await api.lobbyReviewDocument(rejectDoc.id, "REVISION_REQUESTED", rejectReason);
-      setNotice(
-        res.exceeded_free
-          ? "درخواست اصلاحیه ثبت شد. توجه: تعداد اصلاحیه‌ها از سقف رایگان عبور کرده است."
-          : "درخواست اصلاحیه با موفقیت برای دفتر فنی ارسال شد."
-      );
+      const feedbackText = res.exceeded_free
+        ? "درخواست اصلاحیه ثبت شد. توجه: تعداد اصلاحیه‌ها از سقف رایگان عبور کرده است."
+        : "درخواست اصلاحیه با موفقیت ثبت و به دفتر فنی ارسال شد.";
+      setNotice(feedbackText);
+      setFeedbackModal({
+        kind: "REVISION",
+        title: "درخواست اصلاحیه ارسال شد",
+        text: feedbackText,
+      });
       setRejectDoc(null);
       setRejectReason("");
       await loadLobby();
@@ -708,6 +718,43 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {feedbackModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl text-center space-y-4">
+            <div
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto ${
+                feedbackModal.kind === "APPROVED"
+                  ? "bg-emerald-100 text-emerald-600"
+                  : "bg-amber-100 text-amber-600"
+              }`}
+            >
+              {feedbackModal.kind === "APPROVED" ? (
+                <CheckCircle2 className="w-6 h-6" />
+              ) : (
+                <MessageSquareWarning className="w-6 h-6" />
+              )}
+            </div>
+            <h3 className="text-base font-bold text-slate-900">{feedbackModal.title}</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">{feedbackModal.text}</p>
+            <button
+              type="button"
+              onClick={() => setFeedbackModal(null)}
+              className={`w-full py-2.5 rounded-xl text-sm font-bold text-white cursor-pointer ${
+                feedbackModal.kind === "APPROVED"
+                  ? "bg-emerald-600 hover:bg-emerald-700"
+                  : "bg-amber-600 hover:bg-amber-700"
+              }`}
+            >
+              متوجه شدم
+            </button>
+          </div>
         </div>
       )}
 
