@@ -239,35 +239,74 @@ export default function ProjectDocumentsTab({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setViewerDoc(doc)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>نمایش و پین‌ها</span>
-                  </button>
+                  {doc.category === "CLIENT_DOC" ? (
+                    <>
+                      <a
+                        href={latestVer ? api.getVersionFileUrl(latestVer.id) : "#"}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>مشاهده مدرک</span>
+                      </a>
+                      {doc.status !== "APPROVED" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.reviewClientKYC(doc.id, "APPROVE");
+                            await loadDocs();
+                          }}
+                          className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 cursor-pointer"
+                        >
+                          <span>تایید مدرک</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm("آیا از رد و حذف کامل این مدرک مطمئن هستید؟ کارفرما باید دوباره آن را آپلود کند.")) return;
+                          await api.reviewClientKYC(doc.id, "REJECT");
+                          await loadDocs();
+                        }}
+                        className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-100 cursor-pointer"
+                      >
+                        <span>رد و حذف</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setViewerDoc(doc)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>نمایش و پین‌ها</span>
+                      </button>
 
-                  {(permitApproved || doc.category === "PERMIT") && (
-                    <button
-                      type="button"
-                      onClick={() => setStampDoc(doc)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
-                    >
-                      <Stamp className="w-3.5 h-3.5" />
-                      <span>مُهر زدن نهایی</span>
-                    </button>
+                      {(permitApproved || doc.category === "PERMIT") && (
+                        <button
+                          type="button"
+                          onClick={() => setStampDoc(doc)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
+                        >
+                          <Stamp className="w-3.5 h-3.5" />
+                          <span>مُهر زدن نهایی</span>
+                        </button>
+                      )}
+
+                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>نسخه جدید (اصلاحیه)</span>
+                        <input
+                          type="file"
+                          className="sr-only"
+                          onChange={(e) => handleUploadRevision(doc, e.target.files?.[0])}
+                        />
+                      </label>
+                    </>
                   )}
-
-                  <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>نسخه جدید (اصلاحیه)</span>
-                    <input
-                      type="file"
-                      className="sr-only"
-                      onChange={(e) => handleUploadRevision(doc, e.target.files?.[0])}
-                    />
-                  </label>
                 </div>
               </div>
             );

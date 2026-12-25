@@ -159,12 +159,14 @@ func main() {
 	protected.Patch("/projects/:id/priority", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), projectHandler.UpdatePriority)
 	protected.Post("/projects/:id/steps", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), projectHandler.AddStep)
 	protected.Patch("/projects/:id/steps/:stepId", projectHandler.UpdateStep)
+	protected.Post("/projects/:id/unlock-steps", middleware.RequireRole(models.RoleOwner), projectHandler.UnlockSteps)
 	protected.Post("/projects/:id/save-as-template", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), templateHandler.SaveProjectAsTemplate)
 
 	// Documents, Versions, Pins, Share Links, QR
 	protected.Get("/projects/:id/documents", docHandler.ListByProject)
 	protected.Post("/projects/:id/documents", docHandler.CreateDocument)
 	protected.Post("/documents/:docId/versions", docHandler.UploadVersion)
+	protected.Post("/documents/:docId/review-kyc", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), docHandler.ReviewClientKYC)
 	protected.Get("/versions/:versionId/pins", docHandler.ListPins)
 	protected.Post("/versions/:versionId/pins", docHandler.CreatePin)
 	protected.Patch("/pins/:pinId/resolve", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), docHandler.ResolvePin)

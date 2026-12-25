@@ -162,41 +162,29 @@ func (h *DashboardHandler) Notifications(c *fiber.Ctx) error {
 		})
 	}
 
-	// 2. Recent client document reviews (approved / revision requested)
+	// 2. Recent client revision requests (green CLIENT_APPROVED notifications are hidden from dashboard per requirement)
 	var logs []models.AuditLog
 	_ = h.db.
-		Where("action IN ?", []string{"CLIENT_DOCUMENT_APPROVED", "CLIENT_DOCUMENT_REVISION_REQUESTED"}).
+		Where("action = ?", "CLIENT_DOCUMENT_REVISION_REQUESTED").
 		Order("created_at DESC").
-		Limit(10).
+		Limit(12).
 		Find(&logs).Error
 	for _, l := range logs {
 		prjID, _ := l.MetaJSON["project_id"].(string)
 		reason, _ := l.MetaJSON["reason"].(string)
-		if l.Action == "CLIENT_DOCUMENT_APPROVED" {
-			items = append(items, NotificationItem{
-				ID:        "log-" + l.ID.String(),
-				Type:      "CLIENT_APPROVED",
-				Title:     "تایید خودکار نقشه توسط کارفرما",
-				Message:   "کارفرما نقشه را در لابی تایید نهایی کرد و مرحله به صورت خودکار تکمیل شد.",
-				ProjectID: prjID,
-				Href:      "/admin/projects/" + prjID + "?tab=documents",
-				CreatedAt: l.CreatedAt.Format("2006-01-02 15:04"),
-			})
-		} else {
-			msg := "کارفرما درخواست اصلاحیه نقشه ثبت کرد."
-			if reason != "" {
-				msg += " دلیل: " + reason
-			}
-			items = append(items, NotificationItem{
-				ID:        "log-" + l.ID.String(),
-				Type:      "CLIENT_REVISION",
-				Title:     "درخواست اصلاحیه کارفرما",
-				Message:   msg,
-				ProjectID: prjID,
-				Href:      "/admin/projects/" + prjID + "?tab=documents",
-				CreatedAt: l.CreatedAt.Format("2006-01-02 15:04"),
-			})
+		msg := "کارفرما درخواست اصلاحیه نقشه ثبت کرد."
+		if reason != "" {
+			msg += " دلیل: " + reason
 		}
+		items = append(items, NotificationItem{
+			ID:        "log-" + l.ID.String(),
+			Type:      "CLIENT_REVISION",
+			Title:     "درخواست اصلاحیه کارفرما",
+			Message:   msg,
+			ProjectID: prjID,
+			Href:      "/admin/projects/" + prjID + "?tab=documents",
+			CreatedAt: l.CreatedAt.Format("2006-01-02 15:04"),
+		})
 	}
 
 	unread := make([]NotificationItem, 0, len(items))

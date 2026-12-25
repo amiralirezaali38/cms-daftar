@@ -20,6 +20,7 @@ import DrawingViewer from "./DrawingViewer";
 export default function LobbyDashboard({ initialToken }: { initialToken?: string }) {
   const [loading, setLoading] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
+  const [activeTab, setActiveTab] = useState<"kyc" | "drawings" | "timeline">("kyc");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -226,7 +227,11 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
   const uploadedKycCount = REQUIRED_KYC_DOCS.filter((lbl) =>
     documents.some((d) => d.title.includes(lbl))
   ).length;
-  const kycComplete = !rules?.client_doc_upload || uploadedKycCount === REQUIRED_KYC_DOCS.length;
+  const approvedKycCount = REQUIRED_KYC_DOCS.filter((lbl) =>
+    documents.some((d) => d.title.includes(lbl) && d.status === "APPROVED")
+  ).length;
+  const kycComplete = !rules?.client_doc_upload || approvedKycCount === REQUIRED_KYC_DOCS.length;
+  const drawingDocs = documents.filter((d) => d.category !== "CLIENT_DOC");
 
   return (
     <div className="min-h-screen bg-slate-50 pb-28 sm:pb-16">
@@ -315,32 +320,36 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-slate-900">تکمیل مدارک هویتی و سند ملک</h2>
+                <h2 className="text-base font-bold text-slate-900">تکمیل و تایید مدارک هویتی و سند ملک</h2>
                 <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${kycComplete ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                  {uploadedKycCount} از {REQUIRED_KYC_DOCS.length} مدرک تکمیل‌شده
+                  {approvedKycCount} تاییدشده • {uploadedKycCount} از {REQUIRED_KYC_DOCS.length} ارسال‌شده
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-1">
                 {kycComplete
-                  ? "تمام مدارک هویتی و سند ملک تکمیل شده و تمامی بخش‌های پرونده برای شما فعال است."
-                  : "برای دسترسی به نقشه‌ها و پیگیری مراحل پرونده، ابتدا تمام ۵ مدرک زیر را بارگذاری کنید."}
+                  ? "تمام ۵ مدرک توسط مهندس تایید شده‌اند و تمامی بخش‌های پرونده برای شما فعال است."
+                  : "پس از بارگذاری ۵ مدرک زیر، مهندس آن‌ها را بررسی و تایید می‌کند. تا تایید نهایی مهندس، سایر بخش‌ها قفل می‌مانند."}
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {REQUIRED_KYC_DOCS.map((reqLabel) => {
-                const uploaded = documents.some((d) => d.title.includes(reqLabel));
+                const matched = documents.find((d) => d.title.includes(reqLabel));
+                const isApproved = matched?.status === "APPROVED";
+                const uploaded = Boolean(matched);
                 return (
                   <label
                     key={reqLabel}
                     className={`flex items-center justify-between gap-2 p-3 rounded-xl border text-xs cursor-pointer transition ${
-                      uploaded
+                      isApproved
                         ? "border-emerald-300 bg-emerald-50/50 text-emerald-800"
+                        : uploaded
+                        ? "border-amber-300 bg-amber-50/50 text-amber-900"
                         : "border-dashed border-slate-300 bg-slate-50 text-slate-700 hover:border-emerald-400"
                     }`}
                   >
                     <span className="font-semibold">{reqLabel}</span>
                     <span className="font-bold shrink-0">
-                      {uploaded ? "ارسال شد ✓" : "آپلود"}
+                      {isApproved ? "تایید شده ✓" : uploaded ? "منتظر تایید مهندس" : "آپلود"}
                     </span>
                     <input
                       type="file"
@@ -369,34 +378,70 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           </section>
         )}
 
-        {/* Locked Banner when KYC docs are incomplete */}
+        {/* Clean Lobby Top Menu Tabs */}
+        <nav aria-label="منوی لابی کارفرما" className="flex items-center gap-2 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab("kyc")}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer ${
+              activeTab === "kyc" ? "bg-emerald-600 text-white" : "bg-white border border-slate-200 text-slate-700"
+            }`}
+          >
+            مدارک هویتی و ملک ({approvedKycCount}/{REQUIRED_KYC_DOCS.length})
+          </button>
+          {kycComplete && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab("drawings")}
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer ${
+                  activeTab === "drawings" ? "bg-emerald-600 text-white" : "bg-white border border-slate-200 text-slate-700"
+                }`}
+              >
+                نقشه‌ها و تاییدیه‌ها ({drawingDocs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("timeline")}
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer ${
+                  activeTab === "timeline" ? "bg-emerald-600 text-white" : "bg-white border border-slate-200 text-slate-700"
+                }`}
+              >
+                مراحل پرونده
+              </button>
+            </>
+          )}
+        </nav>
+
+        {/* Locked Banner when KYC docs are not ALL approved by engineer */}
         {!kycComplete && (
           <div className="bg-amber-50 border border-amber-300 rounded-2xl p-6 text-center space-y-2">
             <AlertTriangle className="w-8 h-8 text-amber-600 mx-auto" />
             <h3 className="text-sm font-bold text-amber-900">
-              بخش نقشه‌ها و مراحل تا زمان تکمیل مدارک قفل است
+              بخش نقشه‌ها و مراحل تا زمان تایید مدارک توسط مهندس قفل است
             </h3>
             <p className="text-xs text-amber-800">
-              لطفاً هر ۵ مدرک هویتی و سند ملک را در کادر بالا بارگذاری کنید تا تمام بخش‌های لابی برای شما بارگذاری شود.
+              هر ۵ مدرک باید ارسال و توسط مهندس دفتر فنی تایید شوند تا بقیه بخش‌های لابی برای شما باز شود.
             </p>
           </div>
         )}
 
-        {/* Documents & Drawings Box (shown only after KYC complete) */}
+        {/* Documents & Drawings Box (shown only after KYC approved) */}
         {kycComplete && (
         <>
-        <section id="lobby-docs" className="space-y-3 scroll-mt-20">
-          <h2 className="text-base font-bold text-slate-900">صندوق نقشه‌ها و مدارک</h2>
-          {documents.length === 0 ? (
+        <section id="lobby-docs" className={`space-y-3 scroll-mt-20 ${activeTab === "timeline" ? "hidden sm:block" : ""}`}>
+          <h2 className="text-base font-bold text-slate-900">صندوق نقشه‌ها</h2>
+          {drawingDocs.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
               هنوز نقشه یا مدرکی برای بررسی شما ثبت نشده است.
             </div>
           ) : (
             <div className="space-y-3">
-              {documents.map((doc) => {
+              {drawingDocs.map((doc) => {
                 const st = DOC_STATUS_META[doc.status] || DOC_STATUS_META.PENDING_REVIEW;
                 const maxFree = rules?.max_free_revisions ?? 3;
                 const exceeded = doc.revision_count >= maxFree;
+                const needsReview = doc.status === "PENDING_REVIEW";
                 return (
                   <div
                     key={doc.id}
@@ -431,10 +476,10 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
                           className="inline-flex items-center justify-center gap-1.5 px-4 py-3 sm:py-2 rounded-xl bg-slate-900 text-white text-sm sm:text-xs font-semibold hover:bg-slate-800 cursor-pointer touch-manipulation"
                         >
                           <Eye className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                          <span>مشاهده و پین‌گذاری نقشه</span>
+                          <span>{needsReview ? "مشاهده و پین‌گذاری نقشه" : "مشاهده نقشه (فقط خواندنی)"}</span>
                         </button>
 
-                        {doc.category !== "CLIENT_DOC" && doc.status !== "APPROVED" && (
+                        {needsReview && (
                           <div className="grid grid-cols-2 sm:flex gap-2">
                             <button
                               type="button"

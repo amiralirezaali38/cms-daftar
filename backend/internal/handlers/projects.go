@@ -647,10 +647,10 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "مرحله یافت نشد"})
 	}
 
-	// SECURITY LOCK: Completed steps are strictly read-only
-	if step.Status == models.StepStatusCompleted {
+	// SECURITY LOCK: Completed steps are strictly read-only unless a 2-minute admin override unlock is active
+	if step.Status == models.StepStatusCompleted && !h.isProjectTemporarilyUnlocked(projectID) {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
-			"error": "این مرحله تکمیل و قفل شده است؛ فقط دسترسی خواندن دارد.",
+			"error": "این مرحله تکمیل و قفل شده است؛ برای ویرایش موقت از دکمه باز کردن قفل (کد ۱۲۳۴) استفاده کنید.",
 		})
 	}
 
@@ -773,4 +773,58 @@ func (h *ProjectHandler) AddStep(c *fiber.Ctx) error {
 	}).First(&project, "id = ?", projectID).Error
 
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"project": project, "step": step})
+}
+
+func (h *ProjectHandler) isProjectTemporarilyUnlocked(projectID uuid.UUID) bool {
+	key := "unlock.project." + projectID.String()
+	var s models.Setting
+	if err := h.db.Where("key = ?", key).First(&s).Error; err != nil {
+		return false
+	}
+	if expStr, ok := s.Value["until"].(string); ok {
+		if t, err := time.Parse(time.RFC3339, expStr); err == nil {
+			return time.Now().Before(t)
+		}
+	}
+	return false
+}
+
+// UnlockSteps grants a strict 2-minute temporary override to edit completed steps after verifying code "1234".
+func (h *ProjectHandler) UnlockSteps(c *fiber.Ctx) error {
+	projectID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "درخواست نامعتبر است"})
+	}
+	if strings.TrimSpace(body.Code) != "1234" {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "کد باز کردن قفل اشتباه است"})
+	}
+
+	until := time.Now().Add(2 * time.Minute)
+	key := "unlock.project." + projectID.String()
+	_ = h.db.Save(&models.Setting{
+		Key:   key,
+		Value: models.JSONB{"until": until.Format(time.RFC3339)},
+	}).Error
+
+	_ = h.db.Create(&models.AuditLog{
+		UserID:     middleware.GetUserUUID(c),
+		IP:         middleware.GetRealIP(c),
+		Action:     "STEPS_TEMPORARILY_UNLOCKED",
+		EntityType: "project",
+		EntityID:   projectID.String(),
+		MetaJSON:   models.JSONB{"until": until.Format(time.RFC3339)},
+	}).Error
+
+	return c.JSON(fiber.Map{
+		"unlocked":       true,
+		"until":          until.Format(time.RFC3339),
+		"seconds_remain": 120,
+		"message":        "قفل مراحل به مدت ۲ دقیقه باز شد.",
+	})
 }

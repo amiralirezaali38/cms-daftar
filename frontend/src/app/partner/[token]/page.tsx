@@ -207,14 +207,14 @@ export default function PartnerLobbyPage() {
   return (
     <main className="min-h-screen bg-slate-50 py-8 px-4">
       <div className="max-w-xl mx-auto space-y-6">
-        <header className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-2">
-          <div className="flex items-center gap-2 text-purple-700 text-xs font-bold">
-            <Handshake className="w-4 h-4" />
-            <span>لابی اختصاصی مهندس همکار ({SPECIALTY_LABELS[data.specialty]})</span>
+        <header className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-3">
+          <div className="bg-purple-600 text-white rounded-xl px-4 py-3 flex items-center gap-2.5 text-sm sm:text-base font-extrabold shadow-sm">
+            <Handshake className="w-5 h-5 shrink-0" />
+            <span>موضوع ارجاع: {SPECIALTY_LABELS[data.specialty]}</span>
           </div>
           <h1 className="text-xl font-bold text-slate-900">{data.project.title}</h1>
           <p className="text-xs text-slate-500">
-            همکار: {data.partner_name} • کد پرونده: <span className="font-mono">{data.project.code}</span>
+            همکار: <strong>{data.partner_name}</strong> • کد پرونده: <span className="font-mono">{data.project.code}</span>
           </p>
           {data.assignment.manager_note && (
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 mt-2">

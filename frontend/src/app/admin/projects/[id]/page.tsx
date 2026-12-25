@@ -73,8 +73,32 @@ export default function ProjectDetailPage() {
 
   // Inline Partner Picker Modal when switching step to WAITING_PARTNER
   const [partnerModalStep, setPartnerModalStep] = useState<ProjectStep | null>(null);
+  const [orgModalStep, setOrgModalStep] = useState<ProjectStep | null>(null);
   const [partnersList, setPartnersList] = useState<PartnerEngineer[]>([]);
   const [assigningPartner, setAssigningPartner] = useState(false);
+
+  // 2-minute temporary override unlock (code "1234")
+  const [unlockSecondsLeft, setUnlockSecondsLeft] = useState(0);
+  useEffect(() => {
+    if (unlockSecondsLeft <= 0) return;
+    const t = setInterval(() => {
+      setUnlockSecondsLeft((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [unlockSecondsLeft]);
+
+  const handleRequestUnlock = async () => {
+    const code = window.prompt("برای باز کردن موقت قفل مراحل (۲ دقیقه)، کد امنیتی را وارد کنید:");
+    if (!code) return;
+    setError(null);
+    try {
+      const res = await api.unlockProjectSteps(projectId, code.trim());
+      setUnlockSecondsLeft(res.seconds_remain || 120);
+      setNotice(res.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "کد باز کردن قفل اشتباه است");
+    }
+  };
 
   const openPartnerPicker = async (step: ProjectStep) => {
     setPartnerModalStep(step);
@@ -233,6 +257,25 @@ export default function ProjectDetailPage() {
               }`}
             />
             <span>{project.priority === "VIP" ? "VIP فعال" : "ارتقا به VIP"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRequestUnlock}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+              unlockSecondsLeft > 0
+                ? "bg-amber-100 border-amber-400 text-amber-900"
+                : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span>
+              {unlockSecondsLeft > 0
+                ? `قفل باز است (${Math.floor(unlockSecondsLeft / 60)}:${String(
+                    unlockSecondsLeft % 60
+                  ).padStart(2, "0")})`
+                : "باز کردن موقت قفل"}
+            </span>
           </button>
 
           <button
@@ -487,8 +530,10 @@ export default function ProjectDetailPage() {
               index={idx + 1}
               step={step}
               projectId={projectId}
+              temporarilyUnlocked={unlockSecondsLeft > 0}
               onUpdate={handleStepUpdate}
               onPickPartner={openPartnerPicker}
+              onOpenOrgModal={(s) => setOrgModalStep(s)}
               onUploaded={(msg) => {
                 setNotice(msg);
                 loadProject();
@@ -497,6 +542,60 @@ export default function ProjectDetailPage() {
           ))}
         </div>
       </section>
+      )}
+
+      {/* Org Step Compact Decision Modal */}
+      {orgModalStep && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center">
+            <h3 className="text-base font-bold text-slate-900">
+              وضعیت بررسی سازمان: «{orgModalStep.title}»
+            </h3>
+            <p className="text-xs text-slate-500">
+              لطفاً نتیجه بررسی سازمان را ثبت کنید:
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleStepUpdate(orgModalStep, {
+                    status: "COMPLETED",
+                    note: "تاییدیه سازمان ثبت شد",
+                  });
+                  setOrgModalStep(null);
+                }}
+                className="flex flex-col items-center gap-1.5 p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold hover:bg-emerald-100 cursor-pointer"
+              >
+                <CheckCircle2 className="w-6 h-6 text-emerald-600" />
+                <span>تایید سازمان</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleStepUpdate(orgModalStep, {
+                    status: "WAITING_ORG",
+                    ball_in_court: "OFFICE",
+                    note: "رد / نیاز به اصلاح برای سازمان",
+                  });
+                  setOrgModalStep(null);
+                }}
+                className="flex flex-col items-center gap-1.5 p-4 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-bold hover:bg-red-100 cursor-pointer"
+              >
+                <span className="w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center text-sm font-bold">
+                  ×
+                </span>
+                <span>رد / اصلاح</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOrgModalStep(null)}
+              className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+            >
+              انصراف
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Inline Partner Picker Modal */}
@@ -552,13 +651,16 @@ function StepCard({
   index,
   step,
   projectId,
+  temporarilyUnlocked,
   onUpdate,
   onPickPartner,
+  onOpenOrgModal,
   onUploaded,
 }: {
   index: number;
   step: ProjectStep;
   projectId: string;
+  temporarilyUnlocked: boolean;
   onUpdate: (
     step: ProjectStep,
     updates: {
@@ -569,9 +671,16 @@ function StepCard({
     }
   ) => void;
   onPickPartner: (step: ProjectStep) => void;
+  onOpenOrgModal: (step: ProjectStep) => void;
   onUploaded: (msg: string) => void;
 }) {
-  const isLocked = step.status === "COMPLETED";
+  const isLocked = step.status === "COMPLETED" && !temporarilyUnlocked;
+  const isOrgStep =
+    step.status === "WAITING_ORG" ||
+    step.ball_in_court === "ORG" ||
+    step.title.includes("شهرداری") ||
+    step.title.includes("نظام مهندسی") ||
+    step.title.includes("آتش‌نشانی");
   const [note, setNote] = useState(step.note || "");
   const [internalNote, setInternalNote] = useState(step.internal_note || "");
   const [openNotes, setOpenNotes] = useState(false);
@@ -627,6 +736,15 @@ function StepCard({
               <Lock className="w-3.5 h-3.5" />
               <span>تکمیل و قفل‌شده (فقط خواندنی)</span>
             </span>
+          ) : isOrgStep ? (
+            <button
+              type="button"
+              onClick={() => onOpenOrgModal(step)}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 cursor-pointer"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>ثبت تایید / رد سازمان</span>
+            </button>
           ) : (
             <>
               <select

@@ -615,3 +615,54 @@ func (h *DocumentHandler) GetQRCodeData(c *fiber.Ctx) error {
 		"project_name": project.Title,
 	})
 }
+
+// ReviewClientKYC handles engineer approval or rejection (hard-delete!) of uploaded KYC/deed documents.
+func (h *DocumentHandler) ReviewClientKYC(c *fiber.Ctx) error {
+	docID, err := uuid.Parse(c.Params("docId"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه مدرک نامعتبر است"})
+	}
+	var body struct {
+		Action string `json:"action"` // APPROVE | REJECT
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "درخواست نامعتبر است"})
+	}
+	action := strings.ToUpper(strings.TrimSpace(body.Action))
+
+	var doc models.DrawingDocument
+	if err := h.db.Preload("Versions").First(&doc, "id = ?", docID).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "مدرک یافت نشد"})
+	}
+	if doc.Category != models.CatClientDoc {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "این عملیات فقط برای مدارک ارسالی کارفرما مجاز است"})
+	}
+
+	if action == "APPROVE" {
+		doc.Status = models.DocApproved
+		_ = h.db.Save(&doc).Error
+		if doc.CurrentVersionID != nil {
+			_ = h.db.Model(&models.DrawingVersion{}).Where("id = ?", *doc.CurrentVersionID).Update("status", models.VerApproved).Error
+		}
+		return c.JSON(fiber.Map{"message": "مدرک تایید شد", "status": "APPROVED"})
+	}
+
+	if action == "REJECT" {
+		// Hard-delete document + versions so client must re-upload into the cleared slot
+		_ = h.db.Transaction(func(tx *gorm.DB) error {
+			_ = tx.Where("document_id = ?", doc.ID).Delete(&models.DrawingVersion{}).Error
+			return tx.Delete(&doc).Error
+		})
+		_ = h.db.Create(&models.AuditLog{
+			UserID:     middleware.GetUserUUID(c),
+			IP:         middleware.GetRealIP(c),
+			Action:     "CLIENT_KYC_REJECTED_DELETED",
+			EntityType: "drawing_document",
+			EntityID:   doc.ID.String(),
+			MetaJSON:   models.JSONB{"project_id": doc.ProjectID.String(), "title": doc.Title},
+		}).Error
+		return c.JSON(fiber.Map{"message": "مدرک رد و برای آپلود مجدد کارفرما حذف شد", "deleted": true})
+	}
+
+	return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "عملیات نامعتبر است (APPROVE یا REJECT)"})
+}

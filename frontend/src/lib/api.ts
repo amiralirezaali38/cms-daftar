@@ -437,6 +437,22 @@ export const api = {
         body: formData,
       }
     ),
+  reviewClientKYC: (docId: string, action: "APPROVE" | "REJECT") =>
+    request<{ message: string; status?: string; deleted?: boolean }>(
+      `/api/v1/documents/${docId}/review-kyc`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      }
+    ),
+  unlockProjectSteps: (projectId: string, code: string) =>
+    request<{ unlocked: boolean; until: string; seconds_remain: number; message: string }>(
+      `/api/v1/projects/${projectId}/unlock-steps`,
+      {
+        method: "POST",
+        body: JSON.stringify({ code }),
+      }
+    ),
   getVersionPins: (versionId: string) =>
     request<{ pins: DrawingPin[] }>(`/api/v1/versions/${versionId}/pins`),
   createVersionPin: (

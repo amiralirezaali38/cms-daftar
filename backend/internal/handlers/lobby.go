@@ -465,7 +465,7 @@ func (h *LobbyHandler) UploadClientDoc(c *fiber.Ctx) error {
 		Title:      title,
 		Category:   models.CatClientDoc,
 		Visibility: models.VisClient,
-		Status:     models.DocApproved,
+		Status:     models.DocPendingReview,
 	}
 	err = h.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&doc).Error; err != nil {
@@ -474,13 +474,13 @@ func (h *LobbyHandler) UploadClientDoc(c *fiber.Ctx) error {
 		ver := models.DrawingVersion{
 			DocumentID:    doc.ID,
 			VersionNumber: 1,
-			Label:         "آپلودشده توسط کارفرما",
+			Label:         "آپلودشده توسط کارفرما — منتظر تایید مهندس",
 			FileKey:       res.Key,
 			FileName:      fileHeader.Filename,
 			FileExt:       ext,
 			MimeType:      mimeType,
 			FileSize:      fileHeader.Size,
-			Status:        models.VerApproved,
+			Status:        models.VerPending,
 		}
 		if err := tx.Create(&ver).Error; err != nil {
 			return err

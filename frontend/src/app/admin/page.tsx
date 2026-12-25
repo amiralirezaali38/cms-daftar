@@ -130,39 +130,51 @@ export default function AdminDashboardPage() {
         </section>
       )}
 
-      {/* Color-Coded Dismissible Notifications Panel */}
+      {/* Color-Coded Dismissible Notifications Grouped by Project (non-green only) */}
       {notifs.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+        <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
           <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
-            <Bell className="w-5 h-5 text-emerald-600" />
-            <h3>اعلان‌های جدید و کارهای نیازمند بازدید ({notifs.length})</h3>
+            <Bell className="w-5 h-5 text-amber-600" />
+            <h3>اعلان‌های نیازمند بررسی ({notifs.length})</h3>
           </div>
-          <div className="space-y-2">
-            {notifs.slice(0, 8).map((n) => {
-              const cardColor =
-                n.type === "CLIENT_APPROVED"
-                  ? "bg-emerald-50 border-emerald-300 text-emerald-900"
-                  : n.type === "CLIENT_REVISION"
-                  ? "bg-red-50 border-red-300 text-red-900"
-                  : "bg-amber-50 border-amber-300 text-amber-900";
-              return (
-                <Link
-                  key={n.id}
-                  href={n.href || "/admin/projects"}
-                  onClick={() => {
-                    api.markNotificationRead(n.id).catch(() => {});
-                    setNotifs((prev) => prev.filter((x) => x.id !== n.id));
-                  }}
-                  className={`block border rounded-xl p-3.5 transition hover:shadow-sm ${cardColor}`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold">{n.title}</span>
-                    <span className="text-[11px] font-mono opacity-75">{n.created_at}</span>
-                  </div>
-                  <p className="text-xs mt-1 opacity-90">{n.message}</p>
-                </Link>
-              );
-            })}
+          <div className="space-y-3">
+            {Object.entries(
+              notifs.reduce<Record<string, DashNotif[]>>((acc, n) => {
+                const key = n.project_id || "general";
+                acc[key] = acc[key] || [];
+                acc[key].push(n);
+                return acc;
+              }, {})
+            ).map(([prjKey, list]) => (
+              <div key={prjKey} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                <div className="text-[11px] font-bold text-slate-500">
+                  مربوط به پروژه ({list.length} اعلان)
+                </div>
+                {list.map((n) => {
+                  const cardColor =
+                    n.type === "CLIENT_REVISION"
+                      ? "bg-red-50 border-red-300 text-red-900"
+                      : "bg-amber-50 border-amber-300 text-amber-900";
+                  return (
+                    <Link
+                      key={n.id}
+                      href={n.href || "/admin/projects"}
+                      onClick={() => {
+                        api.markNotificationRead(n.id).catch(() => {});
+                        setNotifs((prev) => prev.filter((x) => x.id !== n.id));
+                      }}
+                      className={`block border rounded-xl p-3.5 transition hover:shadow-sm ${cardColor}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold">{n.title}</span>
+                        <span className="text-[11px] font-mono opacity-75">{n.created_at}</span>
+                      </div>
+                      <p className="text-xs mt-1 opacity-90">{n.message}</p>
+                    </Link>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         </section>
       )}
