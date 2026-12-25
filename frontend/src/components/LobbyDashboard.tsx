@@ -216,6 +216,17 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
   }
 
   const ball = BALL_IN_COURT_META[project.ball_in_court] || BALL_IN_COURT_META.OFFICE;
+  const REQUIRED_KYC_DOCS = [
+    "کارت ملی (رو)",
+    "کارت ملی (پشت)",
+    "شناسنامه (صفحه اول)",
+    "سند ملک (رو)",
+    "سند ملک (پشت)",
+  ];
+  const uploadedKycCount = REQUIRED_KYC_DOCS.filter((lbl) =>
+    documents.some((d) => d.title.includes(lbl))
+  ).length;
+  const kycComplete = !rules?.client_doc_upload || uploadedKycCount === REQUIRED_KYC_DOCS.length;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-28 sm:pb-16">
@@ -303,19 +314,20 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
         {rules?.client_doc_upload && (
           <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900">تکمیل مدارک هویتی و سند ملک</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                لطفاً ۵ مدرک زیر را برای تکمیل پرونده در سیستم بارگذاری نمایید.
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-900">تکمیل مدارک هویتی و سند ملک</h2>
+                <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${kycComplete ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                  {uploadedKycCount} از {REQUIRED_KYC_DOCS.length} مدرک تکمیل‌شده
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                {kycComplete
+                  ? "تمام مدارک هویتی و سند ملک تکمیل شده و تمامی بخش‌های پرونده برای شما فعال است."
+                  : "برای دسترسی به نقشه‌ها و پیگیری مراحل پرونده، ابتدا تمام ۵ مدرک زیر را بارگذاری کنید."}
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {[
-                "کارت ملی (رو)",
-                "کارت ملی (پشت)",
-                "شناسنامه (صفحه اول)",
-                "سند ملک (رو)",
-                "سند ملک (پشت)",
-              ].map((reqLabel) => {
+              {REQUIRED_KYC_DOCS.map((reqLabel) => {
                 const uploaded = documents.some((d) => d.title.includes(reqLabel));
                 return (
                   <label
@@ -357,7 +369,22 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           </section>
         )}
 
-        {/* Documents & Drawings Box */}
+        {/* Locked Banner when KYC docs are incomplete */}
+        {!kycComplete && (
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-6 text-center space-y-2">
+            <AlertTriangle className="w-8 h-8 text-amber-600 mx-auto" />
+            <h3 className="text-sm font-bold text-amber-900">
+              بخش نقشه‌ها و مراحل تا زمان تکمیل مدارک قفل است
+            </h3>
+            <p className="text-xs text-amber-800">
+              لطفاً هر ۵ مدرک هویتی و سند ملک را در کادر بالا بارگذاری کنید تا تمام بخش‌های لابی برای شما بارگذاری شود.
+            </p>
+          </div>
+        )}
+
+        {/* Documents & Drawings Box (shown only after KYC complete) */}
+        {kycComplete && (
+        <>
         <section id="lobby-docs" className="space-y-3 scroll-mt-20">
           <h2 className="text-base font-bold text-slate-900">صندوق نقشه‌ها و مدارک</h2>
           {documents.length === 0 ? (
@@ -505,6 +532,8 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
             })}
           </div>
         </section>
+        </>
+        )}
       </main>
 
       {/* Reject Reason Modal */}

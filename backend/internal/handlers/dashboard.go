@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"time"
+
 	"github.com/daftar-fani/backend/internal/models"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
@@ -62,6 +64,11 @@ func (h *DashboardHandler) Stats(c *fiber.Ctx) error {
 		}
 	}
 
+	// Today's events (for Dashboard "کارهای امروز")
+	todayStr := time.Now().Format("2006-01-02")
+	var todayEvents []models.CalendarEvent
+	_ = h.db.Where("event_date = ?", todayStr).Preload("Project").Order("start_time ASC").Find(&todayEvents).Error
+
 	return c.JSON(fiber.Map{
 		"total_projects":  len(all),
 		"active":          activeCount,
@@ -71,6 +78,7 @@ func (h *DashboardHandler) Stats(c *fiber.Ctx) error {
 		"vip":             vipCount,
 		"queue_mode":      queueMode,
 		"top_queue":       topQueue,
+		"today_events":    todayEvents,
 	})
 }
 
@@ -84,7 +92,41 @@ type NotificationItem struct {
 	CreatedAt  string `json:"created_at"`
 }
 
+func (h *DashboardHandler) getReadNotifMap() map[string]bool {
+	res := make(map[string]bool)
+	var s models.Setting
+	if err := h.db.Where("key = ?", "notifications.read_ids").First(&s).Error; err == nil {
+		if raw, ok := s.Value["value"].([]any); ok {
+			for _, item := range raw {
+				if id, ok := item.(string); ok && id != "" {
+					res[id] = true
+				}
+			}
+		}
+	}
+	return res
+}
+
+func (h *DashboardHandler) MarkNotificationRead(c *fiber.Ctx) error {
+	id := c.Params("id")
+	if id == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه اعلان نامعتبر است"})
+	}
+	readMap := h.getReadNotifMap()
+	readMap[id] = true
+	ids := make([]string, 0, len(readMap))
+	for k := range readMap {
+		ids = append(ids, k)
+	}
+	_ = h.db.Save(&models.Setting{
+		Key:   "notifications.read_ids",
+		Value: models.JSONB{"value": ids},
+	}).Error
+	return c.JSON(fiber.Map{"ok": true})
+}
+
 func (h *DashboardHandler) Notifications(c *fiber.Ctx) error {
+	readMap := h.getReadNotifMap()
 	items := make([]NotificationItem, 0)
 
 	// 1. Partner assignments submitted and awaiting architect review
@@ -157,5 +199,11 @@ func (h *DashboardHandler) Notifications(c *fiber.Ctx) error {
 		}
 	}
 
-	return c.JSON(fiber.Map{"notifications": items})
+	unread := make([]NotificationItem, 0, len(items))
+	for _, it := range items {
+		if !readMap[it.ID] {
+			unread = append(unread, it)
+		}
+	}
+	return c.JSON(fiber.Map{"notifications": unread})
 }

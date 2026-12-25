@@ -176,6 +176,7 @@ func main() {
 	// Dashboard & Calendar
 	protected.Get("/dashboard/stats", dashboardHandler.Stats)
 	protected.Get("/notifications", dashboardHandler.Notifications)
+	protected.Post("/notifications/:id/read", dashboardHandler.MarkNotificationRead)
 	protected.Get("/calendar/events", calendarHandler.List)
 	protected.Post("/calendar/events", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), calendarHandler.Create)
 	protected.Delete("/calendar/events/:id", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), calendarHandler.Delete)

@@ -140,6 +140,7 @@ export interface DashboardStats {
   vip: number;
   queue_mode: string;
   top_queue: Project[];
+  today_events?: CalendarEvent[];
 }
 
 export interface CalendarEvent {
@@ -373,6 +374,10 @@ export const api = {
         created_at: string;
       }>;
     }>("/api/v1/notifications"),
+  markNotificationRead: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/notifications/${encodeURIComponent(id)}/read`, {
+      method: "POST",
+    }),
   getCalendarEvents: (from?: string, to?: string) => {
     const sp = new URLSearchParams();
     if (from) sp.set("from", from);

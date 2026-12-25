@@ -221,7 +221,30 @@ func (h *DocumentHandler) CreateDocument(c *fiber.Ctx) error {
 			return err
 		}
 		doc.CurrentVersionID = &ver.ID
-		return tx.Save(&doc).Error
+		if err := tx.Save(&doc).Error; err != nil {
+			return err
+		}
+
+		// Auto-advance linked step on drawing upload (lock step if no client approval required)
+		if stepID != nil {
+			var step models.ProjectStep
+			if err := tx.First(&step, "id = ? AND project_id = ?", *stepID, projectID).Error; err == nil {
+				if step.Status != models.StepStatusCompleted {
+					now := time.Now()
+					if step.RequiresClientApproval {
+						step.Status = models.StepStatusWaitingClient
+						step.BallInCourt = models.OwnerClient
+					} else {
+						step.Status = models.StepStatusCompleted
+						step.CompletedAt = &now
+						step.Note = "تکمیل و قفل‌شده خودکار پس از آپلود نقشه"
+					}
+					_ = tx.Save(&step).Error
+					_ = recalculateProject(tx, projectID)
+				}
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ثبت اطلاعات نقشه"})

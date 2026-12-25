@@ -12,6 +12,7 @@ import {
   ExternalLink,
   FileDown,
   Loader2,
+  Lock,
   Plus,
   QrCode,
   Star,
@@ -24,6 +25,7 @@ import {
   type ProjectStep,
   type StepStatus,
 } from "@/lib/api";
+import { SPECIALTY_LABELS, type PartnerEngineer } from "@/lib/phase5";
 import {
   BALL_IN_COURT_META,
   PROJECT_STATUS_META,
@@ -68,6 +70,44 @@ export default function ProjectDetailPage() {
   const [newWeight, setNewWeight] = useState("10");
   const [newDays, setNewDays] = useState("5");
   const [newRole, setNewRole] = useState<OwnerRole>("OFFICE");
+
+  // Inline Partner Picker Modal when switching step to WAITING_PARTNER
+  const [partnerModalStep, setPartnerModalStep] = useState<ProjectStep | null>(null);
+  const [partnersList, setPartnersList] = useState<PartnerEngineer[]>([]);
+  const [assigningPartner, setAssigningPartner] = useState(false);
+
+  const openPartnerPicker = async (step: ProjectStep) => {
+    setPartnerModalStep(step);
+    try {
+      const res = await api.getPartners();
+      setPartnersList(res.partners || []);
+    } catch {
+      setPartnersList([]);
+    }
+  };
+
+  const assignPartnerFromModal = async (partner: PartnerEngineer) => {
+    if (!partnerModalStep) return;
+    setAssigningPartner(true);
+    setError(null);
+    try {
+      await api.createAssignment(projectId, {
+        partner_id: partner.id,
+        manager_note: `ارجاع خودکار از مرحله «${partnerModalStep.title}»`,
+      });
+      await api.updateProjectStep(projectId, partnerModalStep.id, {
+        status: "WAITING_PARTNER",
+        ball_in_court: "PARTNER",
+      });
+      setPartnerModalStep(null);
+      setNotice(`نقشه پایه و درخواست مرحله «${partnerModalStep.title}» برای ${partner.name} ارسال شد.`);
+      await loadProject();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در ارجاع به همکار");
+    } finally {
+      setAssigningPartner(false);
+    }
+  };
 
   const loadProject = useCallback(async () => {
     try {
@@ -448,6 +488,7 @@ export default function ProjectDetailPage() {
               step={step}
               projectId={projectId}
               onUpdate={handleStepUpdate}
+              onPickPartner={openPartnerPicker}
               onUploaded={(msg) => {
                 setNotice(msg);
                 loadProject();
@@ -456,6 +497,52 @@ export default function ProjectDetailPage() {
           ))}
         </div>
       </section>
+      )}
+
+      {/* Inline Partner Picker Modal */}
+      {partnerModalStep && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-slate-900">
+              انتخاب مهندس همکار برای «{partnerModalStep.title}»
+            </h3>
+            <p className="text-xs text-slate-500">
+              نقشه پایه فاز ۱ معماری به‌صورت خودکار برای همکار انتخاب‌شده ارسال خواهد شد.
+            </p>
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {partnersList.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4 text-center">
+                  ابتدا از منوی «همکاران برون‌سپاری» مهندس همکار ثبت کنید.
+                </p>
+              ) : (
+                partnersList.map((pt) => (
+                  <button
+                    key={pt.id}
+                    type="button"
+                    disabled={assigningPartner}
+                    onClick={() => assignPartnerFromModal(pt)}
+                    className="w-full p-3.5 rounded-xl border border-slate-200 hover:border-purple-400 hover:bg-purple-50/50 flex items-center justify-between text-right transition cursor-pointer"
+                  >
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">{pt.name}</div>
+                      <div className="text-xs text-slate-500">{SPECIALTY_LABELS[pt.specialty]} • {pt.phone}</div>
+                    </div>
+                    <span className="text-xs font-semibold text-purple-700">ارسال نقشه</span>
+                  </button>
+                ))
+              )}
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setPartnerModalStep(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-medium text-slate-700 cursor-pointer"
+              >
+                انصراف
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -466,6 +553,7 @@ function StepCard({
   step,
   projectId,
   onUpdate,
+  onPickPartner,
   onUploaded,
 }: {
   index: number;
@@ -480,8 +568,10 @@ function StepCard({
       internal_note?: string;
     }
   ) => void;
+  onPickPartner: (step: ProjectStep) => void;
   onUploaded: (msg: string) => void;
 }) {
+  const isLocked = step.status === "COMPLETED";
   const [note, setNote] = useState(step.note || "");
   const [internalNote, setInternalNote] = useState(step.internal_note || "");
   const [openNotes, setOpenNotes] = useState(false);
@@ -532,42 +622,58 @@ function StepCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={step.status}
-            onChange={(e) => onUpdate(step, { status: e.target.value as StepStatus })}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium"
-            aria-label="وضعیت مرحله"
-          >
-            <option value="PENDING">در انتظار شروع</option>
-            <option value="IN_PROGRESS">در حال انجام</option>
-            <option value="WAITING_CLIENT">منتظر کارفرما</option>
-            <option value="WAITING_ORG">منتظر سازمان</option>
-            <option value="WAITING_PARTNER">منتظر همکار</option>
-            <option value="COMPLETED">تکمیل‌شده</option>
-            <option value="SKIPPED">رد شده (Skip)</option>
-          </select>
+          {isLocked ? (
+            <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold">
+              <Lock className="w-3.5 h-3.5" />
+              <span>تکمیل و قفل‌شده (فقط خواندنی)</span>
+            </span>
+          ) : (
+            <>
+              <select
+                value={step.status}
+                onChange={(e) => {
+                  const val = e.target.value as StepStatus;
+                  if (val === "WAITING_PARTNER") {
+                    onPickPartner(step);
+                  } else {
+                    onUpdate(step, { status: val });
+                  }
+                }}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium"
+                aria-label="وضعیت مرحله"
+              >
+                <option value="PENDING">در انتظار شروع</option>
+                <option value="IN_PROGRESS">در حال انجام</option>
+                <option value="WAITING_CLIENT">منتظر کارفرما</option>
+                <option value="WAITING_ORG">منتظر سازمان</option>
+                <option value="WAITING_PARTNER">منتظر همکار (انتخاب مهندس)</option>
+                <option value="COMPLETED">تکمیل‌شده</option>
+                <option value="SKIPPED">رد شده (Skip)</option>
+              </select>
 
-          <select
-            value={step.ball_in_court}
-            onChange={(e) => onUpdate(step, { ball_in_court: e.target.value as OwnerRole })}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
-            aria-label="مسئول مرحله"
-          >
-            <option value="OFFICE">دفتر فنی</option>
-            <option value="CLIENT">کارفرما</option>
-            <option value="ORG">سازمان</option>
-            <option value="PARTNER">همکار</option>
-          </select>
+              <select
+                value={step.ball_in_court}
+                onChange={(e) => onUpdate(step, { ball_in_court: e.target.value as OwnerRole })}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                aria-label="مسئول مرحله"
+              >
+                <option value="OFFICE">دفتر فنی</option>
+                <option value="CLIENT">کارفرما</option>
+                <option value="ORG">سازمان</option>
+                <option value="PARTNER">همکار</option>
+              </select>
 
-          <label className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 cursor-pointer">
-            {inlineUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-            <span>آپلود نقشه</span>
-            <input
-              type="file"
-              className="sr-only"
-              onChange={(e) => handleInlineUpload(e.target.files?.[0])}
-            />
-          </label>
+              <label className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 cursor-pointer">
+                {inlineUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                <span>آپلود نقشه</span>
+                <input
+                  type="file"
+                  className="sr-only"
+                  onChange={(e) => handleInlineUpload(e.target.files?.[0])}
+                />
+              </label>
+            </>
+          )}
 
           <button
             type="button"

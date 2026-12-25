@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Bell,
   Building2,
+  CalendarCheck,
   Clock,
   FolderKanban,
   Loader2,
@@ -14,7 +15,8 @@ import {
   UserCheck,
 } from "lucide-react";
 import { api, type DashboardStats } from "@/lib/api";
-import { BALL_IN_COURT_META, PROJECT_STATUS_META } from "@/lib/phase2";
+import { BALL_IN_COURT_META, EVENT_TYPE_META, PROJECT_STATUS_META } from "@/lib/phase2";
+import { formatJalaliFull } from "@/lib/jalali";
 
 interface DashNotif {
   id: string;
@@ -97,27 +99,70 @@ export default function AdminDashboardPage() {
         </div>
       </section>
 
-      {/* Live Cross-Module Notifications Panel */}
+      {/* Today's Tasks & Reminders */}
+      {stats?.today_events && stats.today_events.length > 0 && (
+        <section className="bg-blue-50/60 border border-blue-200 rounded-2xl p-5 shadow-sm space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-blue-900 text-sm">
+              <CalendarCheck className="w-5 h-5 text-blue-600" />
+              <h3>برنامه و کارهای امروز ({formatJalaliFull(stats.today_events[0].event_date)})</h3>
+            </div>
+            <Link href="/admin/calendar" className="text-xs font-semibold text-blue-700 hover:underline">
+              تقویم کامل
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {stats.today_events.map((ev) => {
+              const meta = EVENT_TYPE_META[ev.event_type] || EVENT_TYPE_META.VISIT;
+              return (
+                <div key={ev.id} className="bg-white border border-blue-200 rounded-xl p-3 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <span className={`inline-block font-semibold px-2 py-0.5 rounded-full border text-[10px] mb-1 ${meta.badgeClass}`}>
+                      {meta.label}
+                    </span>
+                    <div className="font-bold text-slate-900 truncate">{ev.title}</div>
+                  </div>
+                  {ev.start_time && <span className="font-mono text-slate-500 shrink-0">{ev.start_time}</span>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Color-Coded Dismissible Notifications Panel */}
       {notifs.length > 0 && (
-        <section className="bg-amber-50/70 border border-amber-300 rounded-2xl p-5 shadow-sm space-y-3">
-          <div className="flex items-center gap-2 font-bold text-amber-900 text-sm">
-            <Bell className="w-5 h-5 text-amber-600 animate-pulse" />
+        <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+          <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+            <Bell className="w-5 h-5 text-emerald-600" />
             <h3>اعلان‌های جدید و کارهای نیازمند بازدید ({notifs.length})</h3>
           </div>
           <div className="space-y-2">
-            {notifs.slice(0, 6).map((n) => (
-              <Link
-                key={n.id}
-                href={n.href || "/admin/projects"}
-                className="block bg-white border border-amber-200 rounded-xl p-3.5 hover:bg-amber-50/40 transition"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-900">{n.title}</span>
-                  <span className="text-[11px] font-mono text-slate-400">{n.created_at}</span>
-                </div>
-                <p className="text-xs text-slate-600 mt-1">{n.message}</p>
-              </Link>
-            ))}
+            {notifs.slice(0, 8).map((n) => {
+              const cardColor =
+                n.type === "CLIENT_APPROVED"
+                  ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                  : n.type === "CLIENT_REVISION"
+                  ? "bg-red-50 border-red-300 text-red-900"
+                  : "bg-amber-50 border-amber-300 text-amber-900";
+              return (
+                <Link
+                  key={n.id}
+                  href={n.href || "/admin/projects"}
+                  onClick={() => {
+                    api.markNotificationRead(n.id).catch(() => {});
+                    setNotifs((prev) => prev.filter((x) => x.id !== n.id));
+                  }}
+                  className={`block border rounded-xl p-3.5 transition hover:shadow-sm ${cardColor}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold">{n.title}</span>
+                    <span className="text-[11px] font-mono opacity-75">{n.created_at}</span>
+                  </div>
+                  <p className="text-xs mt-1 opacity-90">{n.message}</p>
+                </Link>
+              );
+            })}
           </div>
         </section>
       )}

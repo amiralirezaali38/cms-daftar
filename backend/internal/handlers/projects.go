@@ -145,7 +145,11 @@ func recalculateProject(tx *gorm.DB, projectID uuid.UUID) error {
 		if allDone {
 			project.Status = models.ProjectStatusCompleted
 			project.BallInCourt = models.OwnerOffice
+			// AUTO-PUBLISH completed project to Portfolio / Resume showcase (idempotent)
+			autoPublishProjectToPortfolio(tx, &project)
 		} else if currentStep != nil {
+			// Auto-schedule calendar reminder when an inspection/org step becomes active
+			autoScheduleStepEvent(tx, &project, currentStep)
 			project.BallInCourt = currentStep.BallInCourt
 			switch currentStep.Status {
 			case models.StepStatusWaitingClient:
@@ -173,6 +177,108 @@ func recalculateProject(tx *gorm.DB, projectID uuid.UUID) error {
 	}
 
 	return tx.Save(&project).Error
+}
+
+func usageToPortfolioCategory(usage string) string {
+	switch {
+	case strings.Contains(usage, "ویلا"):
+		return "VILLA"
+	case strings.Contains(usage, "بازسازی"):
+		return "RENOVATION"
+	case strings.Contains(usage, "تجاری") && !strings.Contains(usage, "مسکونی"):
+		return "COMMERCIAL"
+	case strings.Contains(usage, "مسکونی"):
+		return "RESIDENTIAL"
+	default:
+		return "OTHER"
+	}
+}
+
+func autoPublishProjectToPortfolio(tx *gorm.DB, project *models.Project) {
+	var existing int64
+	_ = tx.Model(&models.PortfolioProject{}).Where("project_id = ?", project.ID).Count(&existing).Error
+	if existing > 0 {
+		return
+	}
+
+	var docs []models.DrawingDocument
+	_ = tx.Where("project_id = ? AND visibility <> ?", project.ID, models.VisInternal).
+		Preload("Versions", func(db *gorm.DB) *gorm.DB { return db.Order("version_number DESC").Limit(1) }).
+		Find(&docs).Error
+
+	docRefs := make([]map[string]any, 0)
+	coverURL := ""
+	pdfURL := ""
+	for _, d := range docs {
+		if len(d.Versions) > 0 {
+			v := d.Versions[0]
+			fURL := fmt.Sprintf("/api/v1/versions/%s/file", v.ID.String())
+			docRefs = append(docRefs, map[string]any{
+				"title": d.Title,
+				"ext":   v.FileExt,
+				"url":   fURL,
+			})
+			if coverURL == "" && (v.FileExt == "PNG" || v.FileExt == "JPG" || v.FileExt == "JPEG" || v.FileExt == "WEBP") {
+				coverURL = fURL
+			}
+			if pdfURL == "" && v.FileExt == "PDF" {
+				pdfURL = fURL
+			}
+		}
+	}
+
+	yearLabel := fmt.Sprintf("%d", time.Now().Year()-621)
+	summary := fmt.Sprintf("پروژه %s با کاربری %s به متراژ %.0f متر مربع در %d طبقه. آدرس: %s. این پروژه به صورت کامل طراحی و تکمیل شده است.",
+		project.Title, project.UsageType, project.AreaSqm, project.Floors, project.Address)
+
+	pf := models.PortfolioProject{
+		ProjectID:    &project.ID,
+		Title:        project.Title,
+		Category:     usageToPortfolioCategory(project.UsageType),
+		AreaSqm:      project.AreaSqm,
+		Floors:       project.Floors,
+		CityDistrict: project.Address,
+		YearLabel:    yearLabel,
+		CoverFileKey: coverURL,
+		GalleryJSON: models.JSONB{
+			"cover_url": coverURL,
+			"pdf_url":   pdfURL,
+			"documents": docRefs,
+		},
+		Summary:     summary,
+		IsFeatured:  project.Priority == models.PriorityVIP,
+		IsPublished: true,
+	}
+	_ = tx.Create(&pf).Error
+}
+
+func autoScheduleStepEvent(tx *gorm.DB, project *models.Project, step *models.ProjectStep) {
+	var evType models.CalendarEventType
+	switch {
+	case strings.Contains(step.Title, "بازدید"):
+		evType = models.EventVisit
+	case strings.Contains(step.Title, "شهرداری"), strings.Contains(step.Title, "نظام مهندسی"), strings.Contains(step.Title, "آتش‌نشانی"):
+		evType = models.EventOrgReview
+	default:
+		return
+	}
+
+	title := fmt.Sprintf("%s — %s", step.Title, project.Title)
+	var cnt int64
+	_ = tx.Model(&models.CalendarEvent{}).Where("project_id = ? AND title = ?", project.ID, title).Count(&cnt).Error
+	if cnt > 0 {
+		return
+	}
+
+	evDate := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	_ = tx.Create(&models.CalendarEvent{
+		ProjectID: &project.ID,
+		Title:     title,
+		EventType: evType,
+		EventDate: evDate,
+		StartTime: "10:00",
+		Notes:     "ثبت‌شده به‌صورت خودکار توسط سامانه برای یادآوری مهندس",
+	}).Error
 }
 
 func generateAccessToken() string {
@@ -539,6 +645,13 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 	var step models.ProjectStep
 	if err := h.db.Where("id = ? AND project_id = ?", stepID, projectID).First(&step).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "مرحله یافت نشد"})
+	}
+
+	// SECURITY LOCK: Completed steps are strictly read-only
+	if step.Status == models.StepStatusCompleted {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error": "این مرحله تکمیل و قفل شده است؛ فقط دسترسی خواندن دارد.",
+		})
 	}
 
 	var body struct {
