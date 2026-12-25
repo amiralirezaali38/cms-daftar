@@ -119,16 +119,6 @@ export default function PartnerLobbyPage() {
     );
   }
 
-  if (!data) {
-    return (
-      <main className="min-h-screen flex items-center justify-center p-6 bg-slate-50">
-        <div className="bg-white border border-red-200 rounded-2xl p-8 max-w-md w-full text-center text-sm text-red-700">
-          {error || "لینک لابی مهندس همکار معتبر نیست."}
-        </div>
-      </main>
-    );
-  }
-
   if (!verified || !data) {
     return (
       <main className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
@@ -139,7 +129,9 @@ export default function PartnerLobbyPage() {
             </div>
             <h1 className="text-lg font-bold text-slate-900">ورود امن مهندس همکار</h1>
             <p className="text-xs text-slate-500">
-              {data.partner_name} ({SPECIALTY_LABELS[data.specialty]}) — {data.project.code}
+              {data
+                ? `${data.partner_name} (${SPECIALTY_LABELS[data.specialty]}) — ${data.project.code}`
+                : "برای دسترسی به جزئیات پروژه و فایل‌های پایه، شماره موبایل ثبت‌شده خود را وارد کنید"}
             </p>
           </div>
 
@@ -178,7 +170,7 @@ export default function PartnerLobbyPage() {
             <form onSubmit={handleVerifyOTP} className="space-y-4">
               {devCode && (
                 <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs text-center">
-                  کد تایید حالت تست (Dev Mode): <strong className="font-mono text-sm">{devCode}</strong>
+                  کد تایید حالت تست (Dev Mode): <strong dir="ltr" className="font-mono text-sm inline-block">{devCode}</strong>
                 </div>
               )}
               <div className="space-y-1.5">
@@ -220,7 +212,7 @@ export default function PartnerLobbyPage() {
           </div>
           <h1 className="text-xl font-bold text-slate-900">{data.project.title}</h1>
           <p className="text-xs text-slate-500">
-            همکار: <strong>{data.partner_name}</strong> • کد پرونده: <span className="font-mono">{data.project.code}</span>
+            همکار: <strong>{data.partner_name}</strong> • کد پرونده: <span dir="ltr" className="font-mono inline-block">{data.project.code}</span>
           </p>
           {data.assignment.arch_changed_alert && (
             <div className="p-3.5 rounded-xl bg-red-50 border-2 border-red-400 text-red-900 text-xs font-bold">

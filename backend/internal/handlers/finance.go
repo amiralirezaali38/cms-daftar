@@ -34,9 +34,18 @@ func buildFinanceSummary(db *gorm.DB, projectID uuid.UUID) fiber.Map {
 			totalPending += p.Amount
 		}
 	}
+	currency := strings.TrimSpace(contract.Currency)
+	if currency == "" {
+		currency = "تومان"
+	}
 	remaining := int64(0)
-	if hasContract && contract.TotalAmount > totalPaid {
-		remaining = contract.TotalAmount - totalPaid
+	overpaid := int64(0)
+	if hasContract {
+		if contract.TotalAmount >= totalPaid {
+			remaining = contract.TotalAmount - totalPaid
+		} else {
+			overpaid = totalPaid - contract.TotalAmount
+		}
 	}
 
 	var contractResp any
@@ -45,12 +54,14 @@ func buildFinanceSummary(db *gorm.DB, projectID uuid.UUID) fiber.Map {
 	}
 	return fiber.Map{
 		"contract":      contractResp,
+		"has_contract":  hasContract,
 		"payments":      payments,
 		"total_amount":  contract.TotalAmount,
 		"total_paid":    totalPaid,
 		"total_pending": totalPending,
 		"remaining":     remaining,
-		"currency":      contract.Currency,
+		"overpaid":      overpaid,
+		"currency":      currency,
 	}
 }
 
@@ -75,6 +86,9 @@ func (h *FinanceHandler) UpsertContract(c *fiber.Ctx) error {
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فرمت اطلاعات نامعتبر است"})
+	}
+	if body.TotalAmount < 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "مبلغ کل قرارداد نمی‌تواند منفی باشد"})
 	}
 	if body.Currency == "" {
 		body.Currency = "تومان"

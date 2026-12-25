@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -66,7 +67,8 @@ func main() {
 	}))
 
 	if cfg.StorageDriver == "local" {
-		app.Static("/uploads", cfg.LocalUploadDir)
+		// SECURITY: Only serve public branding assets statically; never expose /uploads/projects publicly!
+		app.Static("/uploads/branding", filepath.Join(cfg.LocalUploadDir, "branding"))
 	}
 
 	healthHandler := handlers.NewHealthHandler(db)
@@ -119,7 +121,7 @@ func main() {
 	api.Get("/settings", middleware.AuthRequired(cfg), settingsHandler.GetAll)
 	api.Put("/settings", middleware.AuthRequired(cfg), middleware.RequireRole(models.RoleOwner), settingsHandler.Update)
 
-	api.Post("/storage/upload", authLimiter, storageHandler.Upload)
+	api.Post("/storage/upload", authLimiter, middleware.AuthRequired(cfg), middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), storageHandler.Upload)
 
 	// Secure file stream (checks staff cookie, lobby cookie, or ?guest_token=)
 	api.Get("/versions/:versionId/file", docHandler.ServeFile)
@@ -178,7 +180,7 @@ func main() {
 	protected.Get("/projects/:id/share-links", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), docHandler.ListShareLinks)
 	protected.Post("/projects/:id/share-links", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), docHandler.CreateShareLink)
 	protected.Patch("/share-links/:linkId/revoke", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), docHandler.RevokeShareLink)
-	protected.Get("/projects/:id/qrcode", docHandler.GetQRCodeData)
+	protected.Get("/projects/:id/qrcode", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), docHandler.GetQRCodeData)
 
 	// Dashboard & Calendar
 	protected.Get("/dashboard/stats", dashboardHandler.Stats)
@@ -194,10 +196,10 @@ func main() {
 	protected.Post("/versions/:versionId/stamp", middleware.RequireRole(models.RoleOwner), stampHandler.ApplyToVersion)
 
 	protected.Get("/projects/:id/inspections", inspectionHandler.ListByProject)
-	protected.Post("/projects/:id/inspections", inspectionHandler.Create)
-	protected.Post("/inspections/:inspectionId/fix-photo", inspectionHandler.UploadFixPhoto)
+	protected.Post("/projects/:id/inspections", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), inspectionHandler.Create)
+	protected.Post("/inspections/:inspectionId/fix-photo", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), inspectionHandler.UploadFixPhoto)
 
-	protected.Get("/projects/:id/report.pdf", reportHandler.ProjectReportPDF)
+	protected.Get("/projects/:id/report.pdf", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), reportHandler.ProjectReportPDF)
 
 	// Phase 5: Internal Team (OWNER only), Draft Queue, Partners, Voice Notes & SMS
 	protected.Get("/team/users", middleware.RequireRole(models.RoleOwner), teamHandler.ListUsers)
@@ -206,7 +208,7 @@ func main() {
 	protected.Patch("/team/users/:id/role", middleware.RequireRole(models.RoleOwner), teamHandler.UpdateRole)
 	protected.Delete("/team/users/:id", middleware.RequireRole(models.RoleOwner), teamHandler.DeleteUser)
 
-	protected.Get("/drafts", teamHandler.ListDrafts)
+	protected.Get("/drafts", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), teamHandler.ListDrafts)
 	protected.Post("/drafts/:id/approve", middleware.RequireRole(models.RoleOwner), teamHandler.ApproveDraft)
 	protected.Post("/drafts/:id/reject", middleware.RequireRole(models.RoleOwner), teamHandler.RejectDraft)
 
@@ -218,6 +220,7 @@ func main() {
 	protected.Post("/projects/:id/assignments", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), partnerHandler.CreateAssignment)
 	protected.Post("/assignments/:id/review", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), partnerHandler.ReviewAssignment)
 	protected.Post("/assignments/:id/reopen", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), partnerHandler.ReopenAssignment)
+	protected.Get("/assignments/:id/output", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), partnerHandler.ServePartnerOutput)
 
 	// Finance (Contracts & Installments)
 	protected.Get("/projects/:id/finance", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), financeHandler.GetByProject)

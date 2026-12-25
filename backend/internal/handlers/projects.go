@@ -13,6 +13,7 @@ import (
 	"github.com/daftar-fani/backend/internal/sms"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
@@ -663,7 +664,7 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 	unlocked := h.isProjectTemporarilyUnlocked(projectID)
 	if step.Status == models.StepStatusCompleted && !unlocked {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
-			"error": "این مرحله تکمیل و قفل شده است؛ برای ویرایش موقت از دکمه باز کردن قفل (کد ۱۲۳۴) استفاده کنید.",
+			"error": "این مرحله تکمیل و قفل شده است؛ برای ویرایش موقت از دکمه باز کردن قفل توسط مدیر استفاده کنید.",
 		})
 	}
 
@@ -941,7 +942,7 @@ func (h *ProjectHandler) isProjectTemporarilyUnlocked(projectID uuid.UUID) bool 
 	return false
 }
 
-// UnlockSteps grants a strict 2-minute temporary override to edit completed steps after verifying code "1234".
+// UnlockSteps grants a strict 2-minute temporary override to edit completed steps after verifying the OWNER password.
 func (h *ProjectHandler) UnlockSteps(c *fiber.Ctx) error {
 	projectID, err := uuid.Parse(c.Params("id"))
 	if err != nil {
@@ -953,8 +954,16 @@ func (h *ProjectHandler) UnlockSteps(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "درخواست نامعتبر است"})
 	}
-	if strings.TrimSpace(body.Code) != "1234" {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "کد باز کردن قفل اشتباه است"})
+	uid := middleware.GetUserUUID(c)
+	if uid == nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "احراز هویت انجام نشده است"})
+	}
+	var user models.User
+	if err := h.db.First(&user, "id = ?", *uid).Error; err != nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "کاربر یافت نشد"})
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(strings.TrimSpace(body.Code))); err != nil {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "رمز عبور مدیر اشتباه است"})
 	}
 
 	until := time.Now().Add(2 * time.Minute)

@@ -38,8 +38,10 @@ func (h *LicenseHandler) Activate(c *fiber.Ctx) error {
 	}
 
 	isDev := h.cfg.LicenseBypass
-	if !isDev && h.cfg.LicensePublicKey != "" && !license.VerifyOfflineKey(key, h.cfg.LicensePublicKey) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "کلید لایسنس نامعتبر است"})
+	if !isDev {
+		if h.cfg.LicensePublicKey == "" || !license.VerifyOfflineKey(key, h.cfg.LicensePublicKey) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "کلید لایسنس نامعتبر است یا کلید تایید تنظیم نشده"})
+		}
 	}
 
 	exp := time.Now().AddDate(1, 0, 0)

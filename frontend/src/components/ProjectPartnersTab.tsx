@@ -36,15 +36,15 @@ export default function ProjectPartnersTab({
       ]);
       setPartners(pRes.partners || []);
       setAssignments(aRes.assignments || []);
-      if ((pRes.partners || []).length > 0 && !partnerId) {
-        setPartnerId(pRes.partners[0].id);
+      if ((pRes.partners || []).length > 0) {
+        setPartnerId((prev) => prev || pRes.partners[0].id);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "خطا در دریافت ارجاعات");
     } finally {
       setLoading(false);
     }
-  }, [projectId, partnerId]);
+  }, [projectId]);
 
   useEffect(() => {
     loadData();
@@ -69,9 +69,23 @@ export default function ProjectPartnersTab({
   };
 
   const handleReview = async (id: string, action: "APPROVED" | "REVISION_REQUESTED") => {
-    const note = action === "REVISION_REQUESTED" ? window.prompt("دلیل برگشت برای اصلاح:") || "" : "";
-    await api.reviewAssignment(id, action, note);
-    await loadData();
+    setError(null);
+    try {
+      if (action === "APPROVED") {
+        const ok = window.confirm(
+          "آیا فایل خروجی بررسی شد و کنترل کیفیت (تطابق با آخرین نقشه معماری و ضوابط نظام مهندسی) تایید می‌شود؟"
+        );
+        if (!ok) return;
+        await api.reviewAssignment(id, "APPROVED", "", true);
+      } else {
+        const note = window.prompt("دلیل برگشت برای اصلاح:") || "";
+        await api.reviewAssignment(id, "REVISION_REQUESTED", note, false);
+      }
+      await loadData();
+      onStatusChanged?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "خطا در ثبت بررسی ارجاع");
+    }
   };
 
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
@@ -149,14 +163,14 @@ export default function ProjectPartnersTab({
             return (
               <div key={a.id} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Handshake className="w-4 h-4 text-purple-600" />
                     <span className="font-bold text-sm text-slate-900">{a.partner?.name || "مهندس همکار"}</span>
                     <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${meta.cls}`}>
                       {meta.label}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
@@ -207,7 +221,17 @@ export default function ProjectPartnersTab({
                   </div>
                 </div>
                 {a.output_file_name && (
-                  <p className="text-xs text-slate-600">فایل تحویلی: <strong>{a.output_file_name}</strong></p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                    <span>فایل تحویلی: <strong>{a.output_file_name}</strong></span>
+                    <a
+                      href={api.getPartnerOutputUrl(a.id, true)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-emerald-700 font-semibold hover:underline"
+                    >
+                      دانلود جهت بازبینی
+                    </a>
+                  </div>
                 )}
               </div>
             );

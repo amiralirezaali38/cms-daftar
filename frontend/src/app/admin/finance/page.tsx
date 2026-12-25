@@ -92,9 +92,16 @@ export default function AdminFinancePage() {
                   const raw = window.prompt(`مبلغ کل قرارداد «${p.title}» (تومان):`, String(f.total_amount || 100000000));
                   if (!raw) return;
                   const amt = Number(raw.replace(/,/g, ""));
-                  if (!amt) return;
-                  await api.upsertProjectContract(p.id, { total_amount: amt, currency: "تومان" });
-                  await loadAll();
+                  if (!Number.isFinite(amt) || amt <= 0) {
+                    window.alert("لطفاً مبلغ معتبر و مثبت وارد کنید.");
+                    return;
+                  }
+                  try {
+                    await api.upsertProjectContract(p.id, { total_amount: amt, currency: "تومان" });
+                    await loadAll();
+                  } catch (err) {
+                    window.alert(err instanceof Error ? err.message : "خطا در ذخیره مبلغ قرارداد");
+                  }
                 }}
                 className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold hover:bg-emerald-100 cursor-pointer"
               >

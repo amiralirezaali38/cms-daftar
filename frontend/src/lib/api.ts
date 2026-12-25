@@ -634,11 +634,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  reviewAssignment: (id: string, action: "APPROVED" | "REVISION_REQUESTED", manager_note: string) =>
+  reviewAssignment: (
+    id: string,
+    action: "APPROVED" | "REVISION_REQUESTED",
+    manager_note: string,
+    qa_checked = false
+  ) =>
     request<{ assignment: PartnerAssignment }>(`/api/v1/assignments/${id}/review`, {
       method: "POST",
-      body: JSON.stringify({ action, manager_note }),
+      body: JSON.stringify({ action, manager_note, qa_checked }),
     }),
+  getPartnerOutputUrl: (assignmentId: string, download = false) =>
+    `${API_BASE}/api/v1/assignments/${assignmentId}/output${download ? "?download=1" : ""}`,
 
   getPartnerLobby: (token: string) =>
     request<{

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log"
 	"os"
 	"strconv"
 	"strings"
@@ -72,11 +73,17 @@ func Load() *Config {
 		}
 	}
 
+	appEnv := getEnv("APP_ENV", "development")
+	jwtSecret := getEnv("JWT_SECRET", "change-me-in-production-super-secret-jwt-key")
+	if strings.ToLower(appEnv) == "production" && (jwtSecret == "" || jwtSecret == "change-me-in-production-super-secret-jwt-key") {
+		log.Fatal("JWT_SECRET must be set to a strong secret in production")
+	}
+
 	return &Config{
-		AppEnv:         getEnv("APP_ENV", "development"),
+		AppEnv:         appEnv,
 		Port:           getEnv("PORT", "8080"),
 		DatabaseURL:    getEnv("DATABASE_URL", "postgres://daftar:daftar_secret@localhost:5432/daftar_fani?sslmode=disable"),
-		JWTSecret:      getEnv("JWT_SECRET", "change-me-in-production-super-secret-jwt-key"),
+		JWTSecret:      jwtSecret,
 		JWTExpireHours: expireHours,
 		CookieName:     getEnv("JWT_COOKIE_NAME", "daftar_session"),
 		CookieSecure:   cookieSecure,

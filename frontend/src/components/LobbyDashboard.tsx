@@ -11,6 +11,7 @@ import {
   Loader2,
   MessageSquareWarning,
   Upload,
+  Wallet,
 } from "lucide-react";
 import { api, type FinanceSummary, type Project } from "@/lib/api";
 import { formatJalaliShort } from "@/lib/jalali";
@@ -863,8 +864,8 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
               onClick={() => setFeedbackModal(null)}
               className={`w-full py-2.5 rounded-xl text-sm font-bold text-white cursor-pointer ${
                 feedbackModal.kind === "APPROVED"
-                  ? "bg-emerald-600 hover:bg-emerald-700"
-                  : "bg-amber-600 hover:bg-amber-700"
+                  ? "bg-emerald-700 hover:bg-emerald-800"
+                  : "bg-amber-700 hover:bg-amber-800"
               }`}
             >
               متوجه شدم
@@ -888,7 +889,9 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
       {/* Mobile-First Sticky Bottom Navigation Bar (switches active tab exclusively) */}
       <nav
         aria-label="ناوبری سریع لابی"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-2 py-2 grid grid-cols-3 gap-1 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+        className={`sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-2 py-2 grid gap-1 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] ${
+          finance ? "grid-cols-4" : "grid-cols-3"
+        }`}
       >
         <button
           type="button"
@@ -922,6 +925,19 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           <CheckCircle2 className="w-4 h-4" />
           <span>مراحل</span>
         </button>
+        {finance && (
+          <button
+            type="button"
+            disabled={!kycComplete}
+            onClick={() => setActiveTab("finance")}
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer disabled:opacity-40 ${
+              activeTab === "finance" ? "bg-emerald-50 text-emerald-700" : "text-slate-700"
+            }`}
+          >
+            <Wallet className="w-4 h-4" />
+            <span>مالی</span>
+          </button>
+        )}
       </nav>
     </div>
   );

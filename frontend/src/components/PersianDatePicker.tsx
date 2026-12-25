@@ -55,18 +55,30 @@ export default function PersianDatePicker({
         onClick={() => setOpen((o) => !o)}
         className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm flex items-center justify-between gap-2 text-right hover:border-emerald-400 transition cursor-pointer"
       >
-        <span className={value ? "text-slate-900 font-medium" : "text-slate-400"}>
+        <span className={value ? "text-slate-900 font-medium" : "text-slate-500"}>
           {value ? formatJalaliShort(value) : placeholder}
         </span>
         <span className="flex items-center gap-1 shrink-0">
           {value && (
-            <X
-              className="w-3.5 h-3.5 text-slate-400 hover:text-red-500"
+            <span
+              role="button"
+              tabIndex={0}
+              aria-label="پاک کردن تاریخ"
               onClick={(e) => {
                 e.stopPropagation();
                 onChange("");
               }}
-            />
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onChange("");
+                }
+              }}
+              className="p-0.5 rounded hover:bg-red-50 text-slate-500 hover:text-red-600 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </span>
           )}
           <CalendarDays className="w-4 h-4 text-emerald-600" />
         </span>
@@ -74,7 +86,7 @@ export default function PersianDatePicker({
 
       {open && (
         <div
-          className="absolute z-50 mt-2 w-72 sm:w-80 right-0 bg-white border border-slate-200 rounded-2xl shadow-xl p-4 space-y-3"
+          className="absolute z-50 mt-2 w-72 sm:w-80 max-w-[calc(100vw-2rem)] right-0 bg-white border border-slate-200 rounded-2xl shadow-xl p-4 space-y-3"
           role="dialog"
           aria-label="انتخابگر تاریخ شمسی"
         >

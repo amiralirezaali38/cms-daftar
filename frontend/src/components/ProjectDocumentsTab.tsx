@@ -142,7 +142,7 @@ export default function ProjectDocumentsTab({
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
           />
         </div>
-        <div className="sm:col-span-2 space-y-1">
+        <div className="sm:col-span-3 space-y-1">
           <label className="text-xs font-medium text-slate-700">مرحله مرتبط</label>
           <select
             value={stepId}
@@ -157,7 +157,7 @@ export default function ProjectDocumentsTab({
             ))}
           </select>
         </div>
-        <div className="sm:col-span-2 space-y-1">
+        <div className="sm:col-span-3 space-y-1">
           <label className="text-xs font-medium text-slate-700">دسته‌بندی</label>
           <select
             value={category}
@@ -171,7 +171,7 @@ export default function ProjectDocumentsTab({
             ))}
           </select>
         </div>
-        <div className="sm:col-span-2 space-y-1">
+        <div className="sm:col-span-3 space-y-1">
           <label className="text-xs font-medium text-slate-700">سطح نمایش</label>
           <select
             value={visibility}
@@ -183,7 +183,7 @@ export default function ProjectDocumentsTab({
             <option value="INTERNAL">داخلی دفتر</option>
           </select>
         </div>
-        <div className="sm:col-span-3 space-y-1">
+        <div className="sm:col-span-9 space-y-1">
           <label className="text-xs font-medium text-slate-700">فایل نقشه</label>
           <label className="flex items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 cursor-pointer hover:bg-slate-100 truncate">
             <FileUp className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -195,11 +195,11 @@ export default function ProjectDocumentsTab({
             />
           </label>
         </div>
-        <div className="sm:col-span-2">
+        <div className="sm:col-span-3">
           <button
             type="submit"
             disabled={uploading}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
           >
             {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
             <span>آپلود</span>

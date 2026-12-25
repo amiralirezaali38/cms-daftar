@@ -62,9 +62,6 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 	}
 
 	sameSite := "Lax"
-	if h.cfg.CookieSecure {
-		sameSite = "None"
-	}
 
 	c.Cookie(&fiber.Cookie{
 		Name:     h.cfg.CookieName,
@@ -105,6 +102,7 @@ func (h *AuthHandler) Logout(c *fiber.Ctx) error {
 		Expires:  time.Now().Add(-1 * time.Hour),
 		HTTPOnly: true,
 		Secure:   h.cfg.CookieSecure,
+		SameSite: "Lax",
 		Domain:   h.cfg.CookieDomain,
 		Path:     "/",
 	})

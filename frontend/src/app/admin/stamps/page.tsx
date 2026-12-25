@@ -13,12 +13,15 @@ export default function AdminStampsPage() {
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
     try {
       const res = await api.getStamps();
       setStamps(res.stamps || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در دریافت لیست مُهرها");
     } finally {
       setLoading(false);
     }
@@ -33,9 +36,10 @@ export default function AdminStampsPage() {
     if (!file) return;
     setSaving(true);
     setNotice(null);
+    setError(null);
     try {
       const fd = new FormData();
-      fd.append("stamp", file);
+      fd.append("file", file);
       fd.append("title", title);
       fd.append("default_position", position);
       fd.append("include_date", "true");
@@ -45,6 +49,8 @@ export default function AdminStampsPage() {
       setFile(null);
       setNotice("پروفایل مُهر دیجیتال با موفقیت ذخیره شد. پس از صدور پروانه می‌توانید روی نقشه‌ها مُهر بزنید.");
       await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در ذخیره مُهر دیجیتال");
     } finally {
       setSaving(false);
     }
@@ -57,6 +63,11 @@ export default function AdminStampsPage() {
         <h2 className="text-xl font-bold text-slate-900">مدیریت مُهر دیجیتال رسمی</h2>
       </div>
 
+      {error && (
+        <div role="alert" className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+          {error}
+        </div>
+      )}
       {notice && (
         <div className="flex items-center gap-2 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
           <CheckCircle2 className="w-4 h-4 shrink-0" />

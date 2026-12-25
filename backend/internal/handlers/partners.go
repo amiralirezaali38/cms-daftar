@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"math/big"
+	"mime"
 	"path/filepath"
 	"strings"
 	"time"
@@ -223,7 +224,13 @@ func (h *PartnerHandler) CreateAssignment(c *fiber.Ctx) error {
 	}
 
 	if h.sms != nil {
-		_, _ = h.sms.Send(&projectID, partner.Phone, "PARTNER", "PARTNER_ASSIGNED", false)
+		origin := "http://localhost:3001"
+		if h.cfg != nil && len(h.cfg.CORSOrigins) > 0 && h.cfg.CORSOrigins[0] != "" {
+			origin = strings.TrimRight(h.cfg.CORSOrigins[0], "/")
+		}
+		_, _ = h.sms.SendWithVars(&projectID, partner.Phone, "PARTNER", "PARTNER_ASSIGNED", false, map[string]string{
+			"link": fmt.Sprintf("%s/partner/%s", origin, assignment.AccessToken),
+		})
 	}
 
 	assignment.Partner = &partner
@@ -389,12 +396,22 @@ func (h *PartnerHandler) ReviewAssignment(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "ارجاع یافت نشد"})
 	}
 	now := time.Now()
-	approved := strings.ToUpper(body.Action) == "APPROVED"
+	actionUpper := strings.ToUpper(strings.TrimSpace(body.Action))
+	if actionUpper != "APPROVED" && actionUpper != "REVISION_REQUESTED" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "وضعیت بررسی نامعتبر است"})
+	}
+	approved := actionUpper == "APPROVED"
 	if approved {
+		if a.OutputFileKey == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "هنوز فایلی توسط همکار تحویل داده نشده است"})
+		}
+		if !body.QaChecked {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "تایید چک‌لیست کنترل کیفیت (QA/QC) پیش از تایید نهایی الزامی است"})
+		}
 		a.Status = models.AssignApproved
 		a.ApprovedAt = &now
 		a.ArchChangedAlert = false
-		a.QaChecked = body.QaChecked
+		a.QaChecked = true
 		if body.QaChecklistJSON != nil {
 			a.QaChecklistJSON = body.QaChecklistJSON
 		}
@@ -416,7 +433,11 @@ func (h *PartnerHandler) ReviewAssignment(c *fiber.Ctx) error {
 			}
 			_ = tx.Model(&models.DraftApprovalItem{}).
 				Where("assignment_id = ? AND status = ?", a.ID, "PENDING").
-				Updates(map[string]any{"status": "APPROVED", "reviewed_at": now}).Error
+				Updates(map[string]any{"status": "APPROVED", "reviewed_at": now, "reviewed_by_user_id": middleware.GetUserUUID(c)}).Error
+		} else {
+			_ = tx.Model(&models.DraftApprovalItem{}).
+				Where("assignment_id = ? AND status = ?", a.ID, "PENDING").
+				Updates(map[string]any{"status": "REJECTED", "reviewer_note": a.ManagerNote, "reviewed_at": now, "reviewed_by_user_id": middleware.GetUserUUID(c)}).Error
 		}
 		return nil
 	})
@@ -453,7 +474,14 @@ func (h *PartnerHandler) ReopenAssignment(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در بازگشایی ارجاع"})
 	}
 	if h.sms != nil && a.Partner != nil && a.Partner.Phone != "" {
-		_, _ = h.sms.SendWithVars(&a.ProjectID, a.Partner.Phone, "PARTNER", "PARTNER_ASSIGNED", true, nil)
+		origin := "http://localhost:3001"
+		if h.cfg != nil && len(h.cfg.CORSOrigins) > 0 && h.cfg.CORSOrigins[0] != "" {
+			origin = strings.TrimRight(h.cfg.CORSOrigins[0], "/")
+		}
+		_, _ = h.sms.SendWithVars(&a.ProjectID, a.Partner.Phone, "PARTNER", "PARTNER_ASSIGNED", true, map[string]string{
+			"link": fmt.Sprintf("%s/partner/%s", origin, a.AccessToken),
+			"step": a.ManagerNote,
+		})
 	}
 	return c.JSON(fiber.Map{"assignment": a, "message": "ارجاع با موفقیت بازگشایی و به همکار اطلاع داده شد"})
 }
@@ -476,6 +504,9 @@ func (h *PartnerHandler) GetPartnerLobby(c *fiber.Ctx) error {
 		First(&a).Error
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "لینک لابی مهندس همکار معتبر نیست"})
+	}
+	if a.Partner == nil || a.Project == nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "اطلاعات همکار یا پروژه برای این ارجاع یافت نشد"})
 	}
 
 	// Resolve downloadable base architectural files (non-INTERNAL PLAN versions)
@@ -523,6 +554,43 @@ func (h *PartnerHandler) GetPartnerLobby(c *fiber.Ctx) error {
 	})
 }
 
+// ServePartnerOutput lets authenticated staff (OWNER / TECH_PARTNER) download a partner's submitted file before approving it.
+func (h *PartnerHandler) ServePartnerOutput(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه ارجاع نامعتبر است"})
+	}
+	var a models.PartnerAssignment
+	if err := h.db.First(&a, "id = ?", id).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "ارجاع یافت نشد"})
+	}
+	if a.OutputFileKey == "" {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "فایل خروجی برای این ارجاع ثبت نشده است"})
+	}
+	data, err := h.store.Read(c.Context(), a.OutputFileKey)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "فایل در فضای ذخیره‌سازی یافت نشد"})
+	}
+	ext := strings.ToLower(filepath.Ext(a.OutputFileName))
+	contentType := "application/octet-stream"
+	if ext == ".pdf" {
+		contentType = "application/pdf"
+	}
+	c.Set("Content-Type", contentType)
+	c.Set("X-Content-Type-Options", "nosniff")
+	safeName := filepath.Base(a.OutputFileName)
+	dispType := "attachment"
+	if c.Query("download") != "1" && ext == ".pdf" {
+		dispType = "inline"
+	}
+	if cd := mime.FormatMediaType(dispType, map[string]string{"filename": safeName}); cd != "" {
+		c.Set("Content-Disposition", cd)
+	} else {
+		c.Set("Content-Disposition", dispType)
+	}
+	return c.Send(data)
+}
+
 func (h *PartnerHandler) UploadPartnerOutput(c *fiber.Ctx) error {
 	token := c.Params("token")
 	if _, ok := middleware.ValidatePartnerCookie(c, h.cfg, token); !ok {
@@ -532,10 +600,18 @@ func (h *PartnerHandler) UploadPartnerOutput(c *fiber.Ctx) error {
 	if err := h.db.Where("access_token = ?", token).Preload("Project").First(&a).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "لینک معتبر نیست"})
 	}
+	if a.Status == models.AssignApproved {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error": "این ارجاع قبلاً تایید نهایی شده است؛ برای ارسال نسخه اصلاحی ابتدا باید توسط مدیر بازگشایی شود",
+		})
+	}
 
 	fh, err := c.FormFile("file")
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فایل خروجی ارسال نشده است"})
+	}
+	if fh.Size > 25*1024*1024 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "حجم فایل خروجی نباید بیش از ۲۵ مگابایت باشد"})
 	}
 	ext := strings.ToLower(filepath.Ext(fh.Filename))
 	switch ext {
@@ -550,7 +626,10 @@ func (h *PartnerHandler) UploadPartnerOutput(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در خواندن فایل"})
 	}
 	defer f.Close()
-	data, _ := io.ReadAll(f)
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در پردازش فایل"})
+	}
 
 	res, err := h.store.Upload(
 		c.Context(),
@@ -574,6 +653,10 @@ func (h *PartnerHandler) UploadPartnerOutput(c *fiber.Ctx) error {
 		if err := tx.Save(&a).Error; err != nil {
 			return err
 		}
+		// Expire any previous PENDING draft items for this assignment so the queue stays clean
+		_ = tx.Model(&models.DraftApprovalItem{}).
+			Where("assignment_id = ? AND status = ?", a.ID, "PENDING").
+			Updates(map[string]any{"status": "REJECTED", "reviewer_note": "جایگزین‌شده با ارسال جدید همکار", "reviewed_at": now}).Error
 		draft := models.DraftApprovalItem{
 			ProjectID:    a.ProjectID,
 			AssignmentID: &a.ID,
@@ -682,17 +765,13 @@ func (h *PartnerHandler) VerifyPartnerOTP(c *fiber.Ctx) error {
 
 	// Issue signed httpOnly cookie for server-side Partner OTP session enforcement
 	if signed, exp, err := middleware.GeneratePartnerJWT(h.cfg, &a); err == nil {
-		sameSite := "Lax"
-		if h.cfg.CookieSecure {
-			sameSite = "None"
-		}
 		c.Cookie(&fiber.Cookie{
 			Name:     middleware.PartnerCookieName,
 			Value:    signed,
 			Expires:  exp,
 			HTTPOnly: true,
 			Secure:   h.cfg.CookieSecure,
-			SameSite: sameSite,
+			SameSite: "Lax",
 			Domain:   h.cfg.CookieDomain,
 			Path:     "/",
 		})

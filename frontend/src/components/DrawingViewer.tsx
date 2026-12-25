@@ -52,8 +52,9 @@ export default function DrawingViewer({
 
   const canvasRef = useRef<HTMLDivElement>(null);
 
-  const activeVersion = versions.find((v) => v.id === activeVersionId) || versions[0];
-  const prevVersion = versions.length > 1 ? versions[1] : null;
+  const activeIdx = Math.max(0, versions.findIndex((v) => v.id === activeVersionId));
+  const activeVersion = versions[activeIdx] || versions[0];
+  const prevVersion = activeIdx + 1 < versions.length ? versions[activeIdx + 1] : null;
   const isImage = activeVersion
     ? ["JPG", "JPEG", "PNG", "WEBP"].includes(activeVersion.file_ext.toUpperCase())
     : false;
@@ -61,17 +62,20 @@ export default function DrawingViewer({
 
   const loadPins = useCallback(async () => {
     if (!activeVersion) return;
+    if (mode !== "STAFF") {
+      setPins(activeVersion.pins || []);
+      return;
+    }
     setLoadingPins(true);
     try {
       const res = await api.getVersionPins(activeVersion.id);
       setPins(res.pins || []);
     } catch {
-      // Client lobby may not have staff pin listing permission; fallback to preloaded pins
       setPins(activeVersion.pins || []);
     } finally {
       setLoadingPins(false);
     }
-  }, [activeVersion]);
+  }, [activeVersion, mode]);
 
   useEffect(() => {
     loadPins();
@@ -170,7 +174,7 @@ export default function DrawingViewer({
                 }}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
                   pdfPinMode
-                    ? "bg-amber-500 text-white border-amber-500"
+                    ? "bg-amber-700 text-white border-amber-500"
                     : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
                 }`}
               >
@@ -334,9 +338,9 @@ export default function DrawingViewer({
                         style={{ left: `${pin.x_percent}%`, top: `${pin.y_percent}%` }}
                         className={`absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold shadow-lg border-2 border-white transition-transform cursor-pointer z-10 touch-manipulation ${
                           pin.is_resolved
-                            ? "bg-slate-400 text-white"
+                            ? "bg-slate-600 text-white"
                             : isHighlighted
-                            ? "bg-amber-500 text-white scale-125 ring-4 ring-amber-300/60"
+                            ? "bg-amber-700 text-white scale-125 ring-4 ring-amber-300/60"
                             : pin.author_type === "CLIENT"
                             ? "bg-red-600 text-white"
                             : "bg-emerald-600 text-white"
@@ -376,7 +380,7 @@ export default function DrawingViewer({
                 {/* Transparent Pin Overlay when PDF Pin Mode is active */}
                 {pdfPinMode && (
                   <div className="absolute inset-0 bg-amber-500/5 border-2 border-dashed border-amber-400 pointer-events-none">
-                    <span className="absolute top-3 right-3 text-xs font-bold bg-amber-500 text-white px-2.5 py-1 rounded-lg shadow">
+                    <span className="absolute top-3 right-3 text-xs font-bold bg-amber-700 text-white px-2.5 py-1 rounded-lg shadow">
                       روی هر نقطه از نقشه کلیک کنید تا پین ثبت شود
                     </span>
                   </div>
@@ -396,9 +400,9 @@ export default function DrawingViewer({
                       style={{ left: `${pin.x_percent}%`, top: `${pin.y_percent}%` }}
                       className={`absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold shadow-lg border-2 border-white transition-transform cursor-pointer z-10 touch-manipulation ${
                         pin.is_resolved
-                          ? "bg-slate-400 text-white"
+                          ? "bg-slate-600 text-white"
                           : isHighlighted
-                          ? "bg-amber-500 text-white scale-125 ring-4 ring-amber-300/60"
+                          ? "bg-amber-700 text-white scale-125 ring-4 ring-amber-300/60"
                           : pin.author_type === "CLIENT"
                           ? "bg-red-600 text-white"
                           : "bg-emerald-600 text-white"

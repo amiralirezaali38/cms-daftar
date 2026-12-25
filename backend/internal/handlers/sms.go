@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/daftar-fani/backend/internal/models"
@@ -77,7 +78,9 @@ func (h *SmsHandler) RunAutoNudge(c *fiber.Ctx) error {
 	for _, p := range stale {
 		if p.ClientPhone != "" && h.sms != nil {
 			pid := p.ID
-			_, _ = h.sms.Send(&pid, p.ClientPhone, "CLIENT", "AUTO_NUDGE", false)
+			_, _ = h.sms.SendWithVars(&pid, p.ClientPhone, "CLIENT", "AUTO_NUDGE", false, map[string]string{
+				"days": strconv.Itoa(nudgeDays),
+			})
 			sentCount++
 		}
 	}

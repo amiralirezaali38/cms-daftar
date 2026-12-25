@@ -33,10 +33,10 @@ func (h *StorageHandler) Upload(c *fiber.Ctx) error {
 
 	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
 	switch ext {
-	case ".png", ".jpg", ".jpeg", ".webp", ".svg":
+	case ".png", ".jpg", ".jpeg", ".webp":
 	default:
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "فقط فرمت‌های تصویری (PNG, JPG, WEBP, SVG) مجاز هستند",
+			"error": "فقط فرمت‌های تصویری (PNG, JPG, WEBP) مجاز هستند",
 		})
 	}
 

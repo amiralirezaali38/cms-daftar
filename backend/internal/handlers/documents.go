@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"mime"
 	"path/filepath"
 	"strings"
 	"time"
@@ -275,6 +276,7 @@ func (h *DocumentHandler) CreateDocument(c *fiber.Ctx) error {
 				Status:            "PENDING",
 				PayloadJSON: models.JSONB{
 					"title":              doc.Title,
+					"version_number":     1,
 					"standard_file_name": stdName,
 					"requested_vis":      string(visibility),
 				},
@@ -470,10 +472,15 @@ func (h *DocumentHandler) UploadVersion(c *fiber.Ctx) error {
 		_ = h.db.Preload("Partner").Where("project_id = ?", doc.ProjectID).Find(&assignments).Error
 		if len(assignments) > 0 {
 			_ = h.db.Model(&models.PartnerAssignment{}).Where("project_id = ?", doc.ProjectID).Update("arch_changed_alert", true).Error
+			origin := "http://localhost:3001"
+			if h.cfg != nil && len(h.cfg.CORSOrigins) > 0 && h.cfg.CORSOrigins[0] != "" {
+				origin = strings.TrimRight(h.cfg.CORSOrigins[0], "/")
+			}
 			for _, a := range assignments {
 				if h.sms != nil && a.Partner != nil && a.Partner.Phone != "" {
 					_, _ = h.sms.SendWithVars(&doc.ProjectID, a.Partner.Phone, "PARTNER", "PARTNER_ASSIGNED", true, map[string]string{
 						"step": fmt.Sprintf("تغییر نسخه معماری (%s)", stdName),
+						"link": fmt.Sprintf("%s/partner/%s", origin, a.AccessToken),
 					})
 				}
 			}
@@ -545,11 +552,15 @@ func (h *DocumentHandler) ServeFile(c *fiber.Ctx) error {
 			}
 		}
 	} else {
-		// Check staff cookie or header
+		// Check staff cookie (strictly verify HMAC signing method & staff claims to prevent cross-token type confusion)
 		if staffTok := c.Cookies(h.cfg.CookieName); staffTok != "" {
-			if tok, err := jwt.ParseWithClaims(staffTok, &middleware.Claims{}, func(t *jwt.Token) (any, error) {
+			staffClaims := &middleware.Claims{}
+			if tok, err := jwt.ParseWithClaims(staffTok, staffClaims, func(t *jwt.Token) (any, error) {
+				if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+					return nil, fiber.ErrUnauthorized
+				}
 				return []byte(h.cfg.JWTSecret), nil
-			}); err == nil && tok.Valid {
+			}); err == nil && tok.Valid && staffClaims.UserID != "" && staffClaims.Role != "" {
 				authorized = true
 			}
 		}
@@ -566,8 +577,11 @@ func (h *DocumentHandler) ServeFile(c *fiber.Ctx) error {
 				}
 			}
 		}
-		// PUBLIC PORTFOLIO: Allow read-only access for non-INTERNAL, non-CLIENT_DOC files of published portfolio projects
-		if !authorized && doc.Visibility != models.VisInternal && doc.Category != models.CatClientDoc {
+		// PUBLIC PORTFOLIO: Allow read-only access ONLY for image covers/renders of published portfolio projects
+		// (never expose DWG/DXF/RVT/PDF engineering drawings publicly).
+		extUpper := strings.ToUpper(ver.FileExt)
+		isPublicImage := extUpper == "PNG" || extUpper == "JPG" || extUpper == "JPEG" || extUpper == "WEBP"
+		if !authorized && isPublicImage && doc.Visibility != models.VisInternal && doc.Category != models.CatClientDoc {
 			var pfCnt int64
 			_ = h.db.Model(&models.PortfolioProject{}).
 				Where("project_id = ? AND is_published = ?", doc.ProjectID, true).
@@ -605,10 +619,16 @@ func (h *DocumentHandler) ServeFile(c *fiber.Ctx) error {
 	}
 
 	c.Set("Content-Type", ver.MimeType)
+	c.Set("X-Content-Type-Options", "nosniff")
+	safeName := filepath.Base(ver.FileName)
+	dispType := "inline"
 	if c.Query("download") == "1" {
-		c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, ver.FileName))
+		dispType = "attachment"
+	}
+	if cd := mime.FormatMediaType(dispType, map[string]string{"filename": safeName}); cd != "" {
+		c.Set("Content-Disposition", cd)
 	} else {
-		c.Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, ver.FileName))
+		c.Set("Content-Disposition", dispType)
 	}
 	return c.Send(data)
 }
@@ -725,9 +745,11 @@ func (h *DocumentHandler) CreateShareLink(c *fiber.Ctx) error {
 
 	var docID *uuid.UUID
 	if strings.TrimSpace(body.DocumentID) != "" {
-		if parsed, err := uuid.Parse(body.DocumentID); err == nil {
-			docID = &parsed
+		parsed, err := uuid.Parse(strings.TrimSpace(body.DocumentID))
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه سند نامعتبر است"})
 		}
+		docID = &parsed
 	}
 
 	var expiresAt *time.Time
@@ -861,6 +883,11 @@ func (h *DocumentHandler) ReviewClientKYC(c *fiber.Ctx) error {
 	}
 
 	if action == "REJECT" {
+		if doc.Category != models.CatClientDoc {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "حذف مستقیم فقط برای مدارک آپلودشده توسط کارفرما مجاز است",
+			})
+		}
 		// Hard-delete document + versions so client must re-upload into the cleared slot
 		_ = h.db.Transaction(func(tx *gorm.DB) error {
 			_ = tx.Where("document_id = ?", doc.ID).Delete(&models.DrawingVersion{}).Error

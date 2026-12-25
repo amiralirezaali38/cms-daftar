@@ -79,7 +79,7 @@ export default function ProjectDetailPage() {
   const [partnersList, setPartnersList] = useState<PartnerEngineer[]>([]);
   const [assigningPartner, setAssigningPartner] = useState(false);
 
-  // 2-minute temporary override unlock (code "1234")
+  // 2-minute temporary override unlock (requires OWNER password)
   const [unlockSecondsLeft, setUnlockSecondsLeft] = useState(0);
   useEffect(() => {
     if (unlockSecondsLeft <= 0) return;
@@ -90,7 +90,7 @@ export default function ProjectDetailPage() {
   }, [unlockSecondsLeft]);
 
   const handleRequestUnlock = async () => {
-    const code = window.prompt("برای باز کردن موقت قفل مراحل (۲ دقیقه)، کد امنیتی را وارد کنید:");
+    const code = window.prompt("برای باز کردن موقت قفل مراحل (۲ دقیقه)، رمز عبور مدیر (OWNER) را وارد کنید:");
     if (!code) return;
     setError(null);
     try {
@@ -98,7 +98,7 @@ export default function ProjectDetailPage() {
       setUnlockSecondsLeft(res.seconds_remain || 120);
       setNotice(res.message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "کد باز کردن قفل اشتباه است");
+      setError(err instanceof Error ? err.message : "رمز عبور مدیر اشتباه است");
     }
   };
 

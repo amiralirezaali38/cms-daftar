@@ -39,16 +39,19 @@ func (s *Service) SendWithVars(projectID *uuid.UUID, phone, recipientType, event
 	}
 
 	mergedVars := map[string]string{}
+	origin := "http://localhost:3001"
+	if len(s.cfg.CORSOrigins) > 0 && s.cfg.CORSOrigins[0] != "" {
+		origin = strings.TrimRight(s.cfg.CORSOrigins[0], "/")
+	}
 	if projectID != nil {
 		var prj models.Project
 		if err := s.db.Select("code, title, access_token").First(&prj, "id = ?", *projectID).Error; err == nil {
 			mergedVars["code"] = prj.Code
 			mergedVars["title"] = prj.Title
-			origin := "http://localhost:3001"
-			if len(s.cfg.CORSOrigins) > 0 && s.cfg.CORSOrigins[0] != "" {
-				origin = strings.TrimRight(s.cfg.CORSOrigins[0], "/")
+			// Only default {link} to the client lobby for CLIENT recipients so partner SMS never leaks client token!
+			if strings.ToUpper(recipientType) == "CLIENT" {
+				mergedVars["link"] = fmt.Sprintf("%s/lobby/%s", origin, prj.AccessToken)
 			}
-			mergedVars["link"] = fmt.Sprintf("%s/lobby/%s", origin, prj.AccessToken)
 		}
 	}
 	for k, v := range vars {

@@ -31,17 +31,13 @@ func NewLobbyHandler(db *gorm.DB, cfg *config.Config, store storage.Provider) *L
 }
 
 func (h *LobbyHandler) setLobbyCookie(c *fiber.Ctx, token string, expiresAt time.Time) {
-	sameSite := "Lax"
-	if h.cfg.CookieSecure {
-		sameSite = "None"
-	}
 	c.Cookie(&fiber.Cookie{
 		Name:     middleware.LobbyCookieName,
 		Value:    token,
 		Expires:  expiresAt,
 		HTTPOnly: true,
 		Secure:   h.cfg.CookieSecure,
-		SameSite: sameSite,
+		SameSite: "Lax",
 		Domain:   h.cfg.CookieDomain,
 		Path:     "/",
 	})
@@ -394,8 +390,8 @@ func (h *LobbyHandler) ReviewDocument(c *fiber.Ctx) error {
 					}).Error
 			}
 			_ = tx.Model(&models.ProjectStep{}).
-				Where("project_id = ? AND (requires_client_approval = ? OR title LIKE ?) AND status = ?",
-					*projectID, true, "%تایید کارفرما%", models.StepStatusCompleted).
+				Where("project_id = ? AND (requires_client_approval = ? OR title LIKE ?) AND status IN ?",
+					*projectID, true, "%تایید کارفرما%", []models.StepStatus{models.StepStatusCompleted, models.StepStatusWaitingClient}).
 				Updates(map[string]any{
 					"status":        models.StepStatusInProgress,
 					"ball_in_court": models.OwnerOffice,

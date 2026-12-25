@@ -83,7 +83,7 @@ func (h *SetupHandler) Initialize(c *fiber.Ctx) error {
 		})
 	}
 
-	if !req.LicenseDevUse && !h.cfg.LicenseBypass && strings.TrimSpace(req.LicenseKey) == "" {
+	if !h.cfg.LicenseBypass && strings.TrimSpace(req.LicenseKey) == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "کلید لایسنس الزامی است",
 		})
@@ -112,7 +112,7 @@ func (h *SetupHandler) Initialize(c *fiber.Ctx) error {
 
 		licenseKey := strings.TrimSpace(req.LicenseKey)
 		licenseStatus := "ACTIVE"
-		if licenseKey == "" || req.LicenseDevUse {
+		if licenseKey == "" || h.cfg.LicenseBypass {
 			if licenseKey == "" {
 				licenseKey = "DEV-BYPASS-" + time.Now().Format("20060102150405")
 			}
@@ -122,7 +122,7 @@ func (h *SetupHandler) Initialize(c *fiber.Ctx) error {
 			LicenseKey: licenseKey,
 			Status:     licenseStatus,
 			Plan:       "PRO",
-			IsDevMode:  req.LicenseDevUse || h.cfg.LicenseBypass,
+			IsDevMode:  h.cfg.LicenseBypass,
 			MetaJSON: models.JSONB{
 				"initialized_by": req.Username,
 			},

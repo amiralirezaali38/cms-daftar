@@ -149,6 +149,18 @@ func (h *InspectionHandler) Create(c *fiber.Ctx) error {
 					"ball_in_court": models.OwnerClient,
 				}).Error
 			}
+		} else if status == models.InspectionApprovedContinue {
+			// Restore ON_HOLD project / WAITING_CLIENT step when a follow-up inspection approves continuation
+			_ = tx.Model(&models.Project{}).Where("id = ? AND status = ?", projectID, models.ProjectStatusOnHold).Updates(map[string]any{
+				"status":        models.ProjectStatusActive,
+				"ball_in_court": models.OwnerOffice,
+			}).Error
+			if stepID != nil {
+				_ = tx.Model(&models.ProjectStep{}).Where("id = ? AND status = ?", *stepID, models.StepStatusWaitingClient).Updates(map[string]any{
+					"status":        models.StepStatusInProgress,
+					"ball_in_court": models.OwnerOffice,
+				}).Error
+			}
 		}
 
 		return tx.Create(&models.AuditLog{
