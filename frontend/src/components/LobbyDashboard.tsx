@@ -316,8 +316,43 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           </span>
         </section>
 
-        {/* Required Identity & Property Deed Checklist (Onboarding) */}
-        {rules?.client_doc_upload && (
+        {/* Clean Lobby Top Menu Tabs */}
+        <nav aria-label="منوی لابی کارفرما" className="flex items-center gap-2 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab("kyc")}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer ${
+              activeTab === "kyc" ? "bg-emerald-600 text-white" : "bg-white border border-slate-200 text-slate-700"
+            }`}
+          >
+            مدارک هویتی و ملک ({approvedKycCount}/{REQUIRED_KYC_DOCS.length})
+          </button>
+          {kycComplete && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab("drawings")}
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer ${
+                  activeTab === "drawings" ? "bg-emerald-600 text-white" : "bg-white border border-slate-200 text-slate-700"
+                }`}
+              >
+                نقشه‌ها و تاییدیه‌ها ({drawingDocs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("timeline")}
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer ${
+                  activeTab === "timeline" ? "bg-emerald-600 text-white" : "bg-white border border-slate-200 text-slate-700"
+                }`}
+              >
+                مراحل پرونده
+              </button>
+            </>
+          )}
+        </nav>
+
+        {/* Required Identity & Property Deed Checklist (shown ONLY on KYC tab) */}
+        {rules?.client_doc_upload && (activeTab === "kyc" || !kycComplete) && (
           <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -379,41 +414,6 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           </section>
         )}
 
-        {/* Clean Lobby Top Menu Tabs */}
-        <nav aria-label="منوی لابی کارفرما" className="flex items-center gap-2 overflow-x-auto pb-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab("kyc")}
-            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer ${
-              activeTab === "kyc" ? "bg-emerald-600 text-white" : "bg-white border border-slate-200 text-slate-700"
-            }`}
-          >
-            مدارک هویتی و ملک ({approvedKycCount}/{REQUIRED_KYC_DOCS.length})
-          </button>
-          {kycComplete && (
-            <>
-              <button
-                type="button"
-                onClick={() => setActiveTab("drawings")}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer ${
-                  activeTab === "drawings" ? "bg-emerald-600 text-white" : "bg-white border border-slate-200 text-slate-700"
-                }`}
-              >
-                نقشه‌ها و تاییدیه‌ها ({drawingDocs.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("timeline")}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer ${
-                  activeTab === "timeline" ? "bg-emerald-600 text-white" : "bg-white border border-slate-200 text-slate-700"
-                }`}
-              >
-                مراحل پرونده
-              </button>
-            </>
-          )}
-        </nav>
-
         {/* Locked Banner when KYC docs are not ALL approved by engineer */}
         {!kycComplete && (
           <div className="bg-amber-50 border border-amber-300 rounded-2xl p-6 text-center space-y-2">
@@ -427,8 +427,8 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           </div>
         )}
 
-        {/* Documents & Drawings Box (shown only after KYC approved) */}
-        {kycComplete && (
+        {/* Documents & Drawings Box (shown ONLY on drawings tab after KYC approved) */}
+        {kycComplete && activeTab === "drawings" && (
         <>
         {/* Active UTM Request Banner for Client */}
         {(() => {
@@ -478,7 +478,7 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           );
         })()}
 
-        <section id="lobby-docs" className={`space-y-3 scroll-mt-20 ${activeTab === "timeline" ? "hidden sm:block" : ""}`}>
+        <section id="lobby-docs" className="space-y-3 scroll-mt-20">
           <h2 className="text-base font-bold text-slate-900">صندوق نقشه‌ها</h2>
           {drawingDocs.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
@@ -582,10 +582,13 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           )}
         </section>
 
-        {/* Client Document Upload */}
-        {rules?.client_doc_upload && (
+        </>
+        )}
+
+        {/* Client Document Upload (shown ONLY on KYC tab) */}
+        {kycComplete && activeTab === "kyc" && rules?.client_doc_upload && (
           <section id="lobby-upload" className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4 scroll-mt-20">
-            <h2 className="text-base font-bold text-slate-900">آپلود مدرک توسط کارفرما</h2>
+            <h2 className="text-base font-bold text-slate-900">آپلود مدرک تکمیلی توسط کارفرما</h2>
             <p className="text-xs text-slate-500">
               تصویر سند، کارت ملی، فیش عوارض یا مدارک مورد نیاز را از این بخش ارسال کنید.
             </p>
@@ -617,7 +620,8 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           </section>
         )}
 
-        {/* Timeline */}
+        {/* Timeline (shown ONLY on timeline tab after KYC approved) */}
+        {kycComplete && activeTab === "timeline" && (
         <section id="lobby-timeline" className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4 scroll-mt-20">
           <h2 className="text-base font-bold text-slate-900">تایم‌لاین مراحل پرونده</h2>
           <div className="space-y-2.5">
@@ -647,7 +651,6 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
             })}
           </div>
         </section>
-        </>
         )}
       </main>
 
@@ -720,39 +723,43 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
         />
       )}
 
-      {/* Mobile-First Sticky Bottom Navigation Bar */}
+      {/* Mobile-First Sticky Bottom Navigation Bar (switches active tab exclusively) */}
       <nav
         aria-label="ناوبری سریع لابی"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-2 py-2 grid grid-cols-4 gap-1 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-2 py-2 grid grid-cols-3 gap-1 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
       >
-        <a
-          href="#lobby-progress"
-          className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700"
-        >
-          <Building2 className="w-4 h-4" />
-          <span>پیشرفت</span>
-        </a>
-        <a
-          href="#lobby-docs"
-          className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700"
-        >
-          <Eye className="w-4 h-4" />
-          <span>نقشه‌ها</span>
-        </a>
-        <a
-          href="#lobby-upload"
-          className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700"
+        <button
+          type="button"
+          onClick={() => setActiveTab("kyc")}
+          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer ${
+            activeTab === "kyc" ? "bg-emerald-50 text-emerald-700" : "text-slate-700"
+          }`}
         >
           <Upload className="w-4 h-4" />
           <span>مدارک</span>
-        </a>
-        <a
-          href="#lobby-timeline"
-          className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700"
+        </button>
+        <button
+          type="button"
+          disabled={!kycComplete}
+          onClick={() => setActiveTab("drawings")}
+          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer disabled:opacity-40 ${
+            activeTab === "drawings" ? "bg-emerald-50 text-emerald-700" : "text-slate-700"
+          }`}
+        >
+          <Eye className="w-4 h-4" />
+          <span>نقشه‌ها</span>
+        </button>
+        <button
+          type="button"
+          disabled={!kycComplete}
+          onClick={() => setActiveTab("timeline")}
+          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer disabled:opacity-40 ${
+            activeTab === "timeline" ? "bg-emerald-50 text-emerald-700" : "text-slate-700"
+          }`}
         >
           <CheckCircle2 className="w-4 h-4" />
           <span>مراحل</span>
-        </a>
+        </button>
       </nav>
     </div>
   );
