@@ -129,6 +129,16 @@ func (h *DashboardHandler) Notifications(c *fiber.Ctx) error {
 	readMap := h.getReadNotifMap()
 	items := make([]NotificationItem, 0)
 
+	// Build set of closed (COMPLETED / ARCHIVED) project IDs to suppress their notifications
+	closedProjects := make(map[string]bool)
+	var closedIDs []string
+	_ = h.db.Model(&models.Project{}).
+		Where("status IN ?", []models.ProjectStatus{models.ProjectStatusCompleted, models.ProjectStatusArchived}).
+		Pluck("id", &closedIDs).Error
+	for _, cid := range closedIDs {
+		closedProjects[cid] = true
+	}
+
 	// 1. Partner assignments submitted and awaiting architect review
 	var submitted []models.PartnerAssignment
 	_ = h.db.
@@ -202,7 +212,7 @@ func (h *DashboardHandler) Notifications(c *fiber.Ctx) error {
 
 	unread := make([]NotificationItem, 0, len(items))
 	for _, it := range items {
-		if !readMap[it.ID] {
+		if !readMap[it.ID] && !closedProjects[it.ProjectID] {
 			unread = append(unread, it)
 		}
 	}
