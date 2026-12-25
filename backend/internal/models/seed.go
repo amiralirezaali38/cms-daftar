@@ -130,6 +130,7 @@ func SeedSmsTemplates(db *gorm.DB) error {
 		{EventKey: "PARTNER_SUBMITTED", PatternCode: "df-partner-submit", BodyTemplate: "خروجی همکار برای پروژه {code} بارگذاری و منتظر تایید شما است.", IsActive: true},
 		{EventKey: "INSPECTION_REJECTED", PatternCode: "df-inspect-reject", BodyTemplate: "هشدار فوری: بازدید کارگاه پروژه {code} نیازمند اصلاح است.", IsActive: true},
 		{EventKey: "AUTO_NUDGE", PatternCode: "df-auto-nudge", BodyTemplate: "یادآور: پرونده {code} بیش از {days} روز منتظر اقدام شما است.", IsActive: true},
+		{EventKey: "PROJECT_COMPLETED", PatternCode: "df-project-done", BodyTemplate: "پروژه {code} با موفقیت به پایان رسید. از اعتماد و همراهی شما سپاسگزاریم. نقشه‌های تاییدشده در لابی شما قابل دانلود است.", IsActive: true},
 	}
 
 	if err := db.Create(&templates).Error; err != nil {

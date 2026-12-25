@@ -79,4 +79,5 @@ export interface LobbyRules {
   pin_annotations: boolean;
   client_doc_upload: boolean;
   otp_verification: boolean;
+  auto_watermark?: boolean;
 }

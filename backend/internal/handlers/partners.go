@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/daftar-fani/backend/internal/middleware"
 	"github.com/daftar-fani/backend/internal/models"
 	"github.com/daftar-fani/backend/internal/sms"
 	"github.com/daftar-fani/backend/internal/storage"
@@ -251,6 +252,23 @@ func partnerSpecialtyLabelFA(spec models.PartnerSpecialty) string {
 	}
 }
 
+func partnerSpecialtyMatchKeywords(spec models.PartnerSpecialty) []string {
+	switch spec {
+	case models.SpecStructural:
+		return []string{"سازه"}
+	case models.SpecMechanical:
+		return []string{"مکانیک", "تاسیسات"}
+	case models.SpecElectrical:
+		return []string{"برق"}
+	case models.SpecSurvey:
+		return []string{"نقشه‌برداری", "نقشه برداری", "UTM", "utm"}
+	case models.SpecFacade:
+		return []string{"نما"}
+	default:
+		return []string{"معماری"}
+	}
+}
+
 func publishPartnerOutputToProject(tx *gorm.DB, a *models.PartnerAssignment, approverID *uuid.UUID) error {
 	if a.OutputFileKey == "" {
 		return nil
@@ -295,30 +313,48 @@ func publishPartnerOutputToProject(tx *gorm.DB, a *models.PartnerAssignment, app
 	}
 
 	// Auto-complete the matching workflow step & recalculate project progress %
-	var targetStep *models.ProjectStep
+	var steps []models.ProjectStep
+	_ = tx.Where("project_id = ?", a.ProjectID).Order("order_index ASC, created_at ASC").Find(&steps).Error
+	targetIdx := -1
 	if a.StepID != nil {
-		var s models.ProjectStep
-		if err := tx.First(&s, "id = ?", *a.StepID).Error; err == nil {
-			targetStep = &s
-		}
-	}
-	if targetStep == nil {
-		var steps []models.ProjectStep
-		_ = tx.Where("project_id = ?", a.ProjectID).Order("order_index ASC").Find(&steps).Error
-		specKW := partnerSpecialtyLabelFA(partner.Specialty)
 		for i := range steps {
-			if steps[i].Status != models.StepStatusCompleted && strings.Contains(steps[i].Title, specKW) {
-				targetStep = &steps[i]
+			if steps[i].ID == *a.StepID {
+				targetIdx = i
 				break
 			}
 		}
 	}
-	if targetStep != nil {
+	if targetIdx == -1 {
+		kws := partnerSpecialtyMatchKeywords(partner.Specialty)
+		for i := range steps {
+			if steps[i].Status == models.StepStatusCompleted || steps[i].Status == models.StepStatusSkipped {
+				continue
+			}
+			for _, kw := range kws {
+				if strings.Contains(steps[i].Title, kw) {
+					targetIdx = i
+					break
+				}
+			}
+			if targetIdx != -1 {
+				break
+			}
+		}
+	}
+	if targetIdx != -1 {
 		now := time.Now()
-		targetStep.Status = models.StepStatusCompleted
-		targetStep.CompletedAt = &now
-		targetStep.Note = fmt.Sprintf("تایید خودکار خروجی %s (%s)", partnerSpecialtyLabelFA(partner.Specialty), partner.Name)
-		_ = tx.Save(targetStep).Error
+		steps[targetIdx].Status = models.StepStatusCompleted
+		steps[targetIdx].CompletedAt = &now
+		steps[targetIdx].Note = fmt.Sprintf("تایید خودکار خروجی %s (%s)", partnerSpecialtyLabelFA(partner.Specialty), partner.Name)
+		_ = tx.Save(&steps[targetIdx]).Error
+		// Unlock/activate next sequential pending step
+		for j := targetIdx + 1; j < len(steps); j++ {
+			if steps[j].Status == models.StepStatusPending {
+				steps[j].Status = models.StepStatusInProgress
+				_ = tx.Save(&steps[j]).Error
+				break
+			}
+		}
 	}
 	return recalculateProject(tx, a.ProjectID)
 }
@@ -355,7 +391,7 @@ func (h *PartnerHandler) ReviewAssignment(c *fiber.Ctx) error {
 		}
 		if approved {
 			// Automatically publish partner output into project drawings & client lobby!
-			if err := publishPartnerOutputToProject(tx, &a, nil); err != nil {
+			if err := publishPartnerOutputToProject(tx, &a, middleware.GetUserUUID(c)); err != nil {
 				return err
 			}
 			_ = tx.Model(&models.DraftApprovalItem{}).

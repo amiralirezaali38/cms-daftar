@@ -162,15 +162,28 @@ func (h *DashboardHandler) Notifications(c *fiber.Ctx) error {
 		})
 	}
 
-	// 2. Recent client revision requests (green CLIENT_APPROVED notifications are hidden from dashboard per requirement)
+	// 2. Recent client revision requests & client doc/UTM uploads (green CLIENT_APPROVED notifications are hidden)
 	var logs []models.AuditLog
 	_ = h.db.
-		Where("action = ?", "CLIENT_DOCUMENT_REVISION_REQUESTED").
+		Where("action IN ?", []string{"CLIENT_DOCUMENT_REVISION_REQUESTED", "CLIENT_DOC_UPLOADED"}).
 		Order("created_at DESC").
 		Limit(12).
 		Find(&logs).Error
 	for _, l := range logs {
 		prjID, _ := l.MetaJSON["project_id"].(string)
+		if l.Action == "CLIENT_DOC_UPLOADED" {
+			docTitle, _ := l.MetaJSON["title"].(string)
+			items = append(items, NotificationItem{
+				ID:        "log-" + l.ID.String(),
+				Type:      "CLIENT_DOC_UPLOADED",
+				Title:     "مدرک / نقشه جدید ارسالی کارفرما",
+				Message:   "کارفرما مدرک «" + docTitle + "» را بارگذاری کرد. برای بررسی و تایید کلیک کنید.",
+				ProjectID: prjID,
+				Href:      "/admin/projects/" + prjID + "?tab=documents",
+				CreatedAt: l.CreatedAt.Format("2006-01-02 15:04"),
+			})
+			continue
+		}
 		reason, _ := l.MetaJSON["reason"].(string)
 		msg := "کارفرما درخواست اصلاحیه نقشه ثبت کرد."
 		if reason != "" {

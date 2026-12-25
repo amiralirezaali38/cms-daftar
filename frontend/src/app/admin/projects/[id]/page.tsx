@@ -524,22 +524,35 @@ export default function ProjectDetailPage() {
         )}
 
         <div className="space-y-3">
-          {(project.steps || []).map((step, idx) => (
-            <StepCard
-              key={step.id}
-              index={idx + 1}
-              step={step}
-              projectId={projectId}
-              temporarilyUnlocked={unlockSecondsLeft > 0}
-              onUpdate={handleStepUpdate}
-              onPickPartner={openPartnerPicker}
-              onOpenOrgModal={(s) => setOrgModalStep(s)}
-              onUploaded={(msg) => {
-                setNotice(msg);
-                loadProject();
-              }}
-            />
-          ))}
+          {(project.steps || []).map((step, idx, all) => {
+            const isDone = (s: ProjectStep) => s.status === "COMPLETED" || s.status === "SKIPPED";
+            let seqBlocker: string | null = null;
+            for (let i = 0; i < idx; i++) {
+              const prev = all[i];
+              if (step.is_parallel && prev.is_parallel) continue;
+              if (!isDone(prev)) {
+                seqBlocker = prev.title;
+                break;
+              }
+            }
+            return (
+              <StepCard
+                key={step.id}
+                index={idx + 1}
+                step={step}
+                projectId={projectId}
+                temporarilyUnlocked={unlockSecondsLeft > 0}
+                seqBlocker={seqBlocker}
+                onUpdate={handleStepUpdate}
+                onPickPartner={openPartnerPicker}
+                onOpenOrgModal={(s) => setOrgModalStep(s)}
+                onUploaded={(msg) => {
+                  setNotice(msg);
+                  loadProject();
+                }}
+              />
+            );
+          })}
         </div>
       </section>
       )}
@@ -652,6 +665,7 @@ function StepCard({
   step,
   projectId,
   temporarilyUnlocked,
+  seqBlocker,
   onUpdate,
   onPickPartner,
   onOpenOrgModal,
@@ -661,6 +675,7 @@ function StepCard({
   step: ProjectStep;
   projectId: string;
   temporarilyUnlocked: boolean;
+  seqBlocker: string | null;
   onUpdate: (
     step: ProjectStep,
     updates: {
@@ -674,17 +689,22 @@ function StepCard({
   onOpenOrgModal: (step: ProjectStep) => void;
   onUploaded: (msg: string) => void;
 }) {
-  const isLocked = step.status === "COMPLETED" && !temporarilyUnlocked;
+  const isCompletedLocked = step.status === "COMPLETED" && !temporarilyUnlocked;
+  const isSeqLocked = Boolean(seqBlocker) && step.status !== "COMPLETED" && step.status !== "SKIPPED" && !temporarilyUnlocked;
+  const isStructuralStep = step.title.includes("سازه");
   const isOrgStep =
-    step.status === "WAITING_ORG" ||
-    step.ball_in_court === "ORG" ||
-    step.title.includes("شهرداری") ||
-    step.title.includes("نظام مهندسی") ||
-    step.title.includes("آتش‌نشانی");
+    !isStructuralStep &&
+    (step.status === "WAITING_ORG" ||
+      step.ball_in_court === "ORG" ||
+      step.title.includes("شهرداری") ||
+      step.title.includes("نظام مهندسی") ||
+      step.title.includes("آتش‌نشانی"));
   const [note, setNote] = useState(step.note || "");
   const [internalNote, setInternalNote] = useState(step.internal_note || "");
   const [openNotes, setOpenNotes] = useState(false);
   const [inlineUploading, setInlineUploading] = useState(false);
+  const [showStatusModal, setShowStatusModal] = useState(false);
+  const [showRoleModal, setShowRoleModal] = useState(false);
 
   const handleInlineUpload = async (file: File | undefined) => {
     if (!file) return;
@@ -706,8 +726,36 @@ function StepCard({
   const st = STEP_STATUS_META[step.status] || STEP_STATUS_META.PENDING;
   const role = BALL_IN_COURT_META[step.ball_in_court] || BALL_IN_COURT_META.OFFICE;
 
+  const statusChoices: { value: StepStatus; label: string; hint: string; color: string }[] = isStructuralStep
+    ? [
+        { value: "COMPLETED", label: "تکمیل‌شده", hint: "اتمام و قفل مرحله سازه", color: "bg-emerald-50 border-emerald-300 text-emerald-800" },
+        { value: "WAITING_PARTNER", label: "منتظر همکار (انتخاب مهندس)", hint: "ارسال نقشه پایه به مهندس سازه", color: "bg-purple-50 border-purple-300 text-purple-800" },
+        { value: "SKIPPED", label: "رد شده (Skip)", hint: "رد کردن یا عدم نیاز به این مرحله", color: "bg-red-50 border-red-300 text-red-800" },
+      ]
+    : [
+        { value: "PENDING", label: "در انتظار شروع", hint: "هنوز شروع نشده", color: "bg-slate-50 border-slate-300 text-slate-800" },
+        { value: "IN_PROGRESS", label: "در حال انجام", hint: "در دست اقدام دفتر فنی", color: "bg-blue-50 border-blue-300 text-blue-800" },
+        { value: "WAITING_CLIENT", label: "منتظر کارفرما", hint: "ارسال اعلان به لابی کارفرما", color: "bg-amber-50 border-amber-300 text-amber-800" },
+        { value: "WAITING_ORG", label: "منتظر سازمان", hint: "در صف بررسی شهرداری/نظام/آتش‌نشانی", color: "bg-indigo-50 border-indigo-300 text-indigo-800" },
+        { value: "WAITING_PARTNER", label: "منتظر همکار (انتخاب مهندس)", hint: "انتخاب و ارسال نقشه پایه", color: "bg-purple-50 border-purple-300 text-purple-800" },
+        { value: "COMPLETED", label: "تکمیل‌شده", hint: "تایید و قفل کردن مرحله", color: "bg-emerald-50 border-emerald-300 text-emerald-800" },
+        { value: "SKIPPED", label: "رد شده (Skip)", hint: "عبور از این مرحله", color: "bg-red-50 border-red-300 text-red-800" },
+      ];
+
+  const roleChoices: { value: OwnerRole; label: string; color: string }[] = isStructuralStep
+    ? [
+        { value: "OFFICE", label: "دفتر فنی", color: "bg-emerald-50 border-emerald-300 text-emerald-800" },
+        { value: "PARTNER", label: "همکار سازه", color: "bg-purple-50 border-purple-300 text-purple-800" },
+      ]
+    : [
+        { value: "OFFICE", label: "دفتر فنی", color: "bg-emerald-50 border-emerald-300 text-emerald-800" },
+        { value: "CLIENT", label: "کارفرما", color: "bg-amber-50 border-amber-300 text-amber-800" },
+        { value: "ORG", label: "سازمان", color: "bg-indigo-50 border-indigo-300 text-indigo-800" },
+        { value: "PARTNER", label: "همکار", color: "bg-purple-50 border-purple-300 text-purple-800" },
+      ];
+
   return (
-    <div className={`border rounded-2xl p-5 shadow-sm space-y-3 transition ${st.cardClass}`}>
+    <div className={`border rounded-2xl p-5 shadow-sm space-y-3 transition ${isSeqLocked ? "opacity-75" : ""} ${st.cardClass}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -731,10 +779,15 @@ function StepCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isLocked ? (
+          {isCompletedLocked ? (
             <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold">
               <Lock className="w-3.5 h-3.5" />
               <span>تکمیل و قفل‌شده (فقط خواندنی)</span>
+            </span>
+          ) : isSeqLocked ? (
+            <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 border border-slate-300 text-xs font-semibold">
+              <Lock className="w-3.5 h-3.5" />
+              <span>قفل تا تکمیل «{seqBlocker}»</span>
             </span>
           ) : isOrgStep ? (
             <button
@@ -747,39 +800,21 @@ function StepCard({
             </button>
           ) : (
             <>
-              <select
-                value={step.status}
-                onChange={(e) => {
-                  const val = e.target.value as StepStatus;
-                  if (val === "WAITING_PARTNER") {
-                    onPickPartner(step);
-                  } else {
-                    onUpdate(step, { status: val });
-                  }
-                }}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium"
-                aria-label="وضعیت مرحله"
+              <button
+                type="button"
+                onClick={() => setShowStatusModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
               >
-                <option value="PENDING">در انتظار شروع</option>
-                <option value="IN_PROGRESS">در حال انجام</option>
-                <option value="WAITING_CLIENT">منتظر کارفرما</option>
-                <option value="WAITING_ORG">منتظر سازمان</option>
-                <option value="WAITING_PARTNER">منتظر همکار (انتخاب مهندس)</option>
-                <option value="COMPLETED">تکمیل‌شده</option>
-                <option value="SKIPPED">رد شده (Skip)</option>
-              </select>
+                <span>وضعیت: {st.label}</span>
+              </button>
 
-              <select
-                value={step.ball_in_court}
-                onChange={(e) => onUpdate(step, { ball_in_court: e.target.value as OwnerRole })}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                aria-label="مسئول مرحله"
+              <button
+                type="button"
+                onClick={() => setShowRoleModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                <option value="OFFICE">دفتر فنی</option>
-                <option value="CLIENT">کارفرما</option>
-                <option value="ORG">سازمان</option>
-                <option value="PARTNER">همکار</option>
-              </select>
+                <span>مسئول: {role.label}</span>
+              </button>
 
               <label className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 cursor-pointer">
                 {inlineUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
@@ -802,6 +837,85 @@ function StepCard({
           </button>
         </div>
       </div>
+
+      {/* Popup Modal for Step Status */}
+      {showStatusModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-3">
+            <h4 className="text-sm font-bold text-slate-900">
+              انتخاب وضعیت برای «{step.title}»
+            </h4>
+            <div className="space-y-2">
+              {statusChoices.map((ch) => (
+                <button
+                  key={ch.value}
+                  type="button"
+                  onClick={() => {
+                    setShowStatusModal(false);
+                    if (ch.value === "WAITING_PARTNER") {
+                      onPickPartner(step);
+                    } else {
+                      onUpdate(step, { status: ch.value });
+                    }
+                  }}
+                  className={`w-full text-right p-3 rounded-xl border transition hover:shadow-sm cursor-pointer ${ch.color}`}
+                >
+                  <div className="text-xs font-bold">{ch.label}</div>
+                  <div className="text-[11px] opacity-80 mt-0.5">{ch.hint}</div>
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setShowStatusModal(false)}
+                className="px-3.5 py-1.5 rounded-xl border border-slate-300 text-xs text-slate-600 cursor-pointer"
+              >
+                انصراف
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Popup Modal for Step Responsible Role */}
+      {showRoleModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-3">
+            <h4 className="text-sm font-bold text-slate-900">
+              انتخاب مسئول «{step.title}»
+            </h4>
+            <div className="grid grid-cols-2 gap-2.5">
+              {roleChoices.map((ch) => (
+                <button
+                  key={ch.value}
+                  type="button"
+                  onClick={() => {
+                    setShowRoleModal(false);
+                    if (ch.value === "PARTNER") {
+                      onPickPartner(step);
+                    } else {
+                      onUpdate(step, { ball_in_court: ch.value });
+                    }
+                  }}
+                  className={`p-3 rounded-xl border text-xs font-bold text-center transition hover:shadow-sm cursor-pointer ${ch.color}`}
+                >
+                  {ch.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setShowRoleModal(false)}
+                className="px-3.5 py-1.5 rounded-xl border border-slate-300 text-xs text-slate-600 cursor-pointer"
+              >
+                انصراف
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {openNotes && (
         <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3">

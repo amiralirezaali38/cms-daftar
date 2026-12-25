@@ -20,7 +20,7 @@ import { formatJalaliFull } from "@/lib/jalali";
 
 interface DashNotif {
   id: string;
-  type: "PARTNER_SUBMITTED" | "CLIENT_APPROVED" | "CLIENT_REVISION" | "DRAFT_PENDING";
+  type: "PARTNER_SUBMITTED" | "CLIENT_APPROVED" | "CLIENT_REVISION" | "CLIENT_DOC_UPLOADED" | "DRAFT_PENDING";
   title: string;
   message: string;
   project_id: string;
@@ -154,6 +154,8 @@ export default function AdminDashboardPage() {
                   const cardColor =
                     n.type === "CLIENT_REVISION"
                       ? "bg-red-50 border-red-300 text-red-900"
+                      : n.type === "CLIENT_DOC_UPLOADED"
+                      ? "bg-blue-50 border-blue-300 text-blue-900"
                       : "bg-amber-50 border-amber-300 text-amber-900";
                   return (
                     <Link

@@ -241,6 +241,7 @@ func (h *LobbyHandler) GetProject(c *fiber.Ctx) error {
 			"pin_annotations":       getSettingBool(h.db, "revisions.pin_annotations", true),
 			"client_doc_upload":     getSettingBool(h.db, "revisions.client_doc_upload", true),
 			"otp_verification":      getSettingBool(h.db, "revisions.otp_verification", false),
+			"auto_watermark":        getSettingBool(h.db, "revisions.auto_watermark", true),
 		},
 	})
 }
@@ -296,27 +297,73 @@ func (h *LobbyHandler) ReviewDocument(c *fiber.Ctx) error {
 				}).Error
 			}
 
-			// AUTO-SYNC: Mark the project's client approval step as COMPLETED & advance next step
+			// AUTO-SYNC: Mark the linked drawing step AND the matching client approval step as COMPLETED
 			var steps []models.ProjectStep
 			_ = tx.Where("project_id = ?", *projectID).Order("order_index ASC, created_at ASC").Find(&steps).Error
-			completedOne := false
-			for i := range steps {
-				s := &steps[i]
-				if !completedOne &&
-					s.Status != models.StepStatusCompleted &&
-					s.Status != models.StepStatusSkipped &&
-					(s.RequiresClientApproval || s.Status == models.StepStatusWaitingClient || s.BallInCourt == models.OwnerClient || strings.Contains(s.Title, "تایید کارفرما")) {
-					s.Status = models.StepStatusCompleted
-					s.CompletedAt = &now
-					s.Note = "تایید خودکار توسط کارفرما در لابی"
-					_ = tx.Save(s).Error
-					completedOne = true
-					// Activate next pending step
-					if i+1 < len(steps) && steps[i+1].Status == models.StepStatusPending {
-						steps[i+1].Status = models.StepStatusInProgress
-						_ = tx.Save(&steps[i+1]).Error
+			isUTMDoc := strings.Contains(strings.ToLower(doc.Title), "utm") || strings.Contains(doc.Title, "نقشه‌برداری") || strings.Contains(doc.Title, "نقشه برداری")
+			lastCompletedIdx := -1
+
+			// 1. If the document is directly linked to a step (e.g., طراحی فاز ۱ معماری), complete it
+			if doc.StepID != nil {
+				for i := range steps {
+					if steps[i].ID == *doc.StepID && steps[i].Status != models.StepStatusCompleted && steps[i].Status != models.StepStatusSkipped {
+						steps[i].Status = models.StepStatusCompleted
+						steps[i].CompletedAt = &now
+						steps[i].Note = "تایید خودکار نقشه توسط کارفرما در لابی"
+						_ = tx.Save(&steps[i]).Error
+						lastCompletedIdx = i
+						break
 					}
-					break
+				}
+			}
+
+			// 2. For architectural PLAN approvals, also auto-complete the "تایید کارفرما" step (NOT UTM!)
+			if doc.Category == models.CatPlan && !isUTMDoc {
+				for i := range steps {
+					s := &steps[i]
+					isUTM := strings.Contains(strings.ToLower(s.Title), "utm") || strings.Contains(s.Title, "نقشه‌برداری") || strings.Contains(s.Title, "نقشه برداری")
+					if isUTM || s.Status == models.StepStatusCompleted || s.Status == models.StepStatusSkipped {
+						continue
+					}
+					if s.RequiresClientApproval || strings.Contains(s.Title, "تایید کارفرما") || (s.Status == models.StepStatusWaitingClient && s.BallInCourt == models.OwnerClient) {
+						s.Status = models.StepStatusCompleted
+						s.CompletedAt = &now
+						s.Note = "تایید خودکار پس از تایید نقشه در لابی کارفرما"
+						_ = tx.Save(s).Error
+						if i > lastCompletedIdx {
+							lastCompletedIdx = i
+						}
+						break
+					}
+				}
+			} else if isUTMDoc {
+				// For UTM doc approvals, complete the UTM step specifically
+				for i := range steps {
+					s := &steps[i]
+					if s.Status == models.StepStatusCompleted || s.Status == models.StepStatusSkipped {
+						continue
+					}
+					if strings.Contains(strings.ToLower(s.Title), "utm") || strings.Contains(s.Title, "نقشه‌برداری") || strings.Contains(s.Title, "نقشه برداری") {
+						s.Status = models.StepStatusCompleted
+						s.CompletedAt = &now
+						s.Note = "تایید خودکار نقشه‌برداری UTM توسط کارفرما"
+						_ = tx.Save(s).Error
+						if i > lastCompletedIdx {
+							lastCompletedIdx = i
+						}
+						break
+					}
+				}
+			}
+
+			// Activate the next pending step sequentially
+			if lastCompletedIdx != -1 {
+				for j := lastCompletedIdx + 1; j < len(steps); j++ {
+					if steps[j].Status == models.StepStatusPending {
+						steps[j].Status = models.StepStatusInProgress
+						_ = tx.Save(&steps[j]).Error
+						break
+					}
 				}
 			}
 			_ = recalculateProject(tx, *projectID)
@@ -460,8 +507,21 @@ func (h *LobbyHandler) UploadClientDoc(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در آپلود مدرک"})
 	}
 
+	var stepID *uuid.UUID
+	if rawStep := strings.TrimSpace(c.FormValue("step_id")); rawStep != "" {
+		if parsed, err := uuid.Parse(rawStep); err == nil {
+			stepID = &parsed
+		}
+	} else if strings.Contains(strings.ToLower(title), "utm") || strings.Contains(title, "نقشه‌برداری") || strings.Contains(title, "نقشه برداری") {
+		var utmStep models.ProjectStep
+		if err := h.db.Where("project_id = ? AND (title ILIKE ? OR title LIKE ?)", *projectID, "%utm%", "%نقش%برداری%").First(&utmStep).Error; err == nil {
+			stepID = &utmStep.ID
+		}
+	}
+
 	doc := models.DrawingDocument{
 		ProjectID:  *projectID,
+		StepID:     stepID,
 		Title:      title,
 		Category:   models.CatClientDoc,
 		Visibility: models.VisClient,
@@ -486,7 +546,19 @@ func (h *LobbyHandler) UploadClientDoc(c *fiber.Ctx) error {
 			return err
 		}
 		doc.CurrentVersionID = &ver.ID
-		return tx.Save(&doc).Error
+		if err := tx.Save(&doc).Error; err != nil {
+			return err
+		}
+		return tx.Create(&models.AuditLog{
+			IP:         middleware.GetRealIP(c),
+			Action:     "CLIENT_DOC_UPLOADED",
+			EntityType: "drawing_document",
+			EntityID:   doc.ID.String(),
+			MetaJSON: models.JSONB{
+				"project_id": projectID.String(),
+				"title":      doc.Title,
+			},
+		}).Error
 	})
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ثبت مدرک"})

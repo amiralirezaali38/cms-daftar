@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Building2,
   CheckCircle2,
+  Download,
   Eye,
   FileUp,
   Loader2,
@@ -429,6 +430,54 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
         {/* Documents & Drawings Box (shown only after KYC approved) */}
         {kycComplete && (
         <>
+        {/* Active UTM Request Banner for Client */}
+        {(() => {
+          const utmStep = (project.steps || []).find(
+            (s) =>
+              s.status !== "COMPLETED" &&
+              s.status !== "SKIPPED" &&
+              (s.title.toLowerCase().includes("utm") || s.title.includes("نقشه‌برداری")) &&
+              (s.status === "WAITING_CLIENT" || s.ball_in_court === "CLIENT")
+          );
+          if (!utmStep) return null;
+          return (
+            <section className="bg-amber-50 border border-amber-300 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-amber-900">
+                  درخواست ارسال نقشه UTM ({utmStep.title})
+                </h3>
+                <p className="text-xs text-amber-800 mt-0.5">
+                  دفتر فنی منتظر ارسال فایل نقشه‌برداری UTM توسط شما است. پس از تایید مهندس، این مرحله خودکار تکمیل می‌شود.
+                </p>
+              </div>
+              <label className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer shrink-0">
+                <Upload className="w-4 h-4" />
+                <span>آپلود نقشه UTM</span>
+                <input
+                  type="file"
+                  className="sr-only"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setError(null);
+                    try {
+                      const fd = new FormData();
+                      fd.append("file", f);
+                      fd.append("title", `نقشه‌برداری UTM — ${f.name}`);
+                      fd.append("step_id", utmStep.id);
+                      await api.lobbyUploadClientDoc(fd);
+                      setNotice("نقشه UTM با موفقیت ارسال و برای مهندس اعلان فرستاده شد.");
+                      await loadLobby();
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "خطا در آپلود نقشه UTM");
+                    }
+                  }}
+                />
+              </label>
+            </section>
+          );
+        })()}
+
         <section id="lobby-docs" className={`space-y-3 scroll-mt-20 ${activeTab === "timeline" ? "hidden sm:block" : ""}`}>
           <h2 className="text-base font-bold text-slate-900">صندوق نقشه‌ها</h2>
           {drawingDocs.length === 0 ? (
@@ -442,6 +491,8 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
                 const maxFree = rules?.max_free_revisions ?? 3;
                 const exceeded = doc.revision_count >= maxFree;
                 const needsReview = doc.status === "PENDING_REVIEW";
+                const isApprovedDoc = doc.status === "APPROVED";
+                const latestVer = doc.versions?.[0];
                 return (
                   <div
                     key={doc.id}
@@ -457,6 +508,11 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
                           <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${st.badgeClass}`}>
                             {st.label}
                           </span>
+                          {!isApprovedDoc && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">
+                              همراه با واترمارک {officeName}
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-500 flex items-center gap-3">
                           <span>اصلاحیه‌های انجام‌شده: {doc.revision_count} از {maxFree}</span>
@@ -476,8 +532,22 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
                           className="inline-flex items-center justify-center gap-1.5 px-4 py-3 sm:py-2 rounded-xl bg-slate-900 text-white text-sm sm:text-xs font-semibold hover:bg-slate-800 cursor-pointer touch-manipulation"
                         >
                           <Eye className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                          <span>{needsReview ? "مشاهده و پین‌گذاری نقشه" : "مشاهده نقشه (فقط خواندنی)"}</span>
+                          <span>{needsReview ? "مشاهده و پین‌گذاری نقشه" : "مشاهده نقشه"}</span>
                         </button>
+
+                        {latestVer && (
+                          <a
+                            href={api.getVersionFileUrl(latestVer.id, { download: true })}
+                            className={`inline-flex items-center justify-center gap-1.5 px-4 py-3 sm:py-2 rounded-xl text-xs font-semibold border ${
+                              isApprovedDoc
+                                ? "bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100"
+                                : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>{isApprovedDoc ? "دانلود نهایی (بدون واترمارک)" : "دانلود پیش‌نویس"}</span>
+                          </a>
+                        )}
 
                         {needsReview && (
                           <div className="grid grid-cols-2 sm:flex gap-2">
@@ -643,6 +713,8 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           document={viewerDoc}
           mode="CLIENT"
           canPin={rules?.pin_annotations ?? true}
+          officeName={officeName}
+          showWatermark={rules?.auto_watermark ?? true}
           onClose={() => setViewerDoc(null)}
           onPinsChanged={loadLobby}
         />

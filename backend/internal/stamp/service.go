@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
+	"image/jpeg"
 	_ "image/jpeg"
 	"image/png"
 	"os"
@@ -195,4 +197,198 @@ func GenerateProjectReportPDF(
 	}
 
 	return BuildSimplePDF(fmt.Sprintf("Project Certificate - %s", project.Code), lines)
+}
+
+// ApplyWatermarkToFile stamps a translucent diagonal draft watermark onto PNG/JPEG images
+// (and PDFs when pdfcpu is available). Returns watermarked bytes and true if applied.
+func ApplyWatermarkToFile(data []byte, ext string, label string) ([]byte, bool) {
+	if len(data) == 0 {
+		return data, false
+	}
+	uExt := strings.ToUpper(strings.TrimPrefix(ext, "."))
+	wmText := strings.TrimSpace(label)
+	if wmText == "" {
+		wmText = "DRAFT - NOT FINAL"
+	}
+
+	switch uExt {
+	case "PNG", "JPG", "JPEG":
+		img, _, err := image.Decode(bytes.NewReader(data))
+		if err != nil {
+			return data, false
+		}
+		b := img.Bounds()
+		dst := image.NewNRGBA(b)
+		draw.Draw(dst, b, img, b.Min, draw.Src)
+
+		// Draw crisp translucent diagonal watermark stripes + subtle repeated band
+		bandColor := color.NRGBA{R: 220, G: 38, B: 38, A: 36}
+		lineColor := color.NRGBA{R: 185, G: 28, B: 28, A: 58}
+		w, h := b.Dx(), b.Dy()
+		step := 180
+		if w > 1600 || h > 1600 {
+			step = 260
+		}
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				diag := (x + y) % step
+				if diag >= 0 && diag < 26 {
+					dstPixel := dst.NRGBAAt(b.Min.X+x, b.Min.Y+y)
+					dst.SetNRGBA(b.Min.X+x, b.Min.Y+y, blendNRGBA(dstPixel, bandColor))
+				} else if diag == 26 || diag == 27 {
+					dstPixel := dst.NRGBAAt(b.Min.X+x, b.Min.Y+y)
+					dst.SetNRGBA(b.Min.X+x, b.Min.Y+y, blendNRGBA(dstPixel, lineColor))
+				}
+			}
+		}
+
+		// Stamp diagonal corner-to-corner border text label using 5x7 ASCII bitmap
+		ascii := sanitizeWatermarkASCII(wmText)
+		scale := 2
+		if w >= 1000 {
+			scale = 3
+		}
+		textW := len(ascii) * 6 * scale
+		textH := 7 * scale
+		drawYStep := step
+		for cy := textH + 20; cy < h-textH; cy += drawYStep {
+			offset := (cy / drawYStep) % 2 * 90
+			for cx := 20 + offset; cx < w-textW-10; cx += textW + 140 {
+				drawBitmapText(dst, b.Min.X+cx, b.Min.Y+cy, ascii, scale, color.NRGBA{R: 153, G: 27, B: 27, A: 110})
+			}
+		}
+
+		var buf bytes.Buffer
+		if uExt == "PNG" {
+			if err := png.Encode(&buf, dst); err != nil {
+				return data, false
+			}
+		} else {
+			if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 88}); err != nil {
+				return data, false
+			}
+		}
+		return buf.Bytes(), true
+
+	case "PDF":
+		pdfcpuPath, err := exec.LookPath("pdfcpu")
+		if err != nil {
+			return data, false
+		}
+		tmpDir, err := os.MkdirTemp("", "daftar-wm-*")
+		if err != nil {
+			return data, false
+		}
+		defer os.RemoveAll(tmpDir)
+		inPDF := filepath.Join(tmpDir, "in.pdf")
+		outPDF := filepath.Join(tmpDir, "out.pdf")
+		if err := os.WriteFile(inPDF, data, 0o600); err != nil {
+			return data, false
+		}
+		desc := "scale:0.7 rel, op:0.22, rot:35, color:0.75 0.1 0.1"
+		cmd := exec.Command(pdfcpuPath, "watermark", "add", "-mode", "text", "--", wmText, desc, inPDF, outPDF)
+		if err := cmd.Run(); err != nil {
+			return data, false
+		}
+		out, err := os.ReadFile(outPDF)
+		if err != nil {
+			return data, false
+		}
+		return out, true
+	}
+	return data, false
+}
+
+func blendNRGBA(dst, src color.NRGBA) color.NRGBA {
+	a := float64(src.A) / 255.0
+	inv := 1.0 - a
+	return color.NRGBA{
+		R: uint8(float64(src.R)*a + float64(dst.R)*inv),
+		G: uint8(float64(src.G)*a + float64(dst.G)*inv),
+		B: uint8(float64(src.B)*a + float64(dst.B)*inv),
+		A: 255,
+	}
+}
+
+func sanitizeWatermarkASCII(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(s) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == ' ' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" {
+		return "DRAFT - PREVIEW"
+	}
+	return out
+}
+
+var font5x7 = map[rune][7]uint8{
+	'A': {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
+	'B': {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E},
+	'C': {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E},
+	'D': {0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C},
+	'E': {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F},
+	'F': {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10},
+	'G': {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F},
+	'H': {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
+	'I': {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E},
+	'J': {0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C},
+	'K': {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11},
+	'L': {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F},
+	'M': {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11},
+	'N': {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11},
+	'O': {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
+	'P': {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10},
+	'Q': {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D},
+	'R': {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11},
+	'S': {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E},
+	'T': {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},
+	'U': {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
+	'V': {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04},
+	'W': {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11},
+	'X': {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11},
+	'Y': {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04},
+	'Z': {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F},
+	'0': {0x0E, 0x13, 0x15, 0x19, 0x11, 0x11, 0x0E},
+	'1': {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
+	'2': {0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F},
+	'3': {0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E},
+	'4': {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02},
+	'5': {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
+	'6': {0x0E, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x0E},
+	'7': {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
+	'8': {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},
+	'9': {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E},
+	'-': {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00},
+	' ': {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+}
+
+func drawBitmapText(dst *image.NRGBA, x0, y0 int, text string, scale int, col color.NRGBA) {
+	b := dst.Bounds()
+	cx := x0
+	for _, r := range text {
+		glyph, ok := font5x7[r]
+		if !ok {
+			glyph = font5x7[' ']
+		}
+		for row := 0; row < 7; row++ {
+			bits := glyph[row]
+			for colIdx := 0; colIdx < 5; colIdx++ {
+				if (bits & (1 << uint(4-colIdx))) != 0 {
+					for sy := 0; sy < scale; sy++ {
+						for sx := 0; sx < scale; sx++ {
+							px := cx + colIdx*scale + sx
+							py := y0 + row*scale + sy
+							if px >= b.Min.X && px < b.Max.X && py >= b.Min.Y && py < b.Max.Y {
+								dst.SetNRGBA(px, py, blendNRGBA(dst.NRGBAAt(px, py), col))
+							}
+						}
+					}
+				}
+			}
+		}
+		cx += 6 * scale
+	}
 }

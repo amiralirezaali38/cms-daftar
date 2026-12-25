@@ -12,6 +12,7 @@ import (
 	"github.com/daftar-fani/backend/internal/config"
 	"github.com/daftar-fani/backend/internal/middleware"
 	"github.com/daftar-fani/backend/internal/models"
+	"github.com/daftar-fani/backend/internal/stamp"
 	"github.com/daftar-fani/backend/internal/storage"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
@@ -442,8 +443,20 @@ func (h *DocumentHandler) ServeFile(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "فایل در فضای ذخیره‌سازی یافت نشد"})
 	}
 
-	// Draft watermark flag for non-approved previews when enabled in settings
-	if getSettingBool(h.db, "revisions.auto_watermark", true) && ver.Status != models.VerApproved {
+	// Apply real server-side watermark until document/version is finally approved (both view AND download!)
+	isApproved := doc.Status == models.DocApproved || ver.Status == models.VerApproved
+	autoWM := getSettingBool(h.db, "revisions.auto_watermark", true)
+	if !isApproved && doc.Category != models.CatClientDoc && autoWM {
+		officeName := "DRAFT - PREVIEW"
+		var ns models.Setting
+		if err := h.db.Where("key = ?", "office.name").First(&ns).Error; err == nil {
+			if v, ok := ns.Value["value"].(string); ok && strings.TrimSpace(v) != "" {
+				officeName = "DRAFT - " + strings.TrimSpace(v)
+			}
+		}
+		if wmData, applied := stamp.ApplyWatermarkToFile(data, ver.FileExt, officeName); applied {
+			data = wmData
+		}
 		c.Set("X-Daftar-Watermark", "DRAFT-PREVIEW")
 	}
 
@@ -639,10 +652,49 @@ func (h *DocumentHandler) ReviewClientKYC(c *fiber.Ctx) error {
 	}
 
 	if action == "APPROVE" {
-		doc.Status = models.DocApproved
-		_ = h.db.Save(&doc).Error
-		if doc.CurrentVersionID != nil {
-			_ = h.db.Model(&models.DrawingVersion{}).Where("id = ?", *doc.CurrentVersionID).Update("status", models.VerApproved).Error
+		err = h.db.Transaction(func(tx *gorm.DB) error {
+			doc.Status = models.DocApproved
+			if err := tx.Save(&doc).Error; err != nil {
+				return err
+			}
+			if doc.CurrentVersionID != nil {
+				_ = tx.Model(&models.DrawingVersion{}).Where("id = ?", *doc.CurrentVersionID).Update("status", models.VerApproved).Error
+			}
+
+			// AUTO-COMPLETE linked step or UTM/نقشه‌برداری step when engineer approves the uploaded doc
+			var steps []models.ProjectStep
+			_ = tx.Where("project_id = ?", doc.ProjectID).Order("order_index ASC, created_at ASC").Find(&steps).Error
+			now := time.Now()
+			titleLower := strings.ToLower(doc.Title)
+			isUTM := strings.Contains(titleLower, "utm") || strings.Contains(doc.Title, "نقشه‌برداری") || strings.Contains(doc.Title, "نقشه برداری")
+			advanced := false
+			for i := range steps {
+				s := &steps[i]
+				if s.Status == models.StepStatusCompleted || s.Status == models.StepStatusSkipped {
+					continue
+				}
+				matchByID := doc.StepID != nil && s.ID == *doc.StepID
+				matchByUTM := isUTM && (strings.Contains(strings.ToLower(s.Title), "utm") || strings.Contains(s.Title, "نقشه‌برداری") || strings.Contains(s.Title, "نقشه برداری"))
+				if matchByID || matchByUTM {
+					s.Status = models.StepStatusCompleted
+					s.CompletedAt = &now
+					s.Note = "تایید خودکار مدرک توسط مهندس دفتر فنی"
+					_ = tx.Save(s).Error
+					if i+1 < len(steps) && steps[i+1].Status == models.StepStatusPending {
+						steps[i+1].Status = models.StepStatusInProgress
+						_ = tx.Save(&steps[i+1]).Error
+					}
+					advanced = true
+					break
+				}
+			}
+			if advanced {
+				_ = recalculateProject(tx, doc.ProjectID)
+			}
+			return nil
+		})
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در تایید مدرک"})
 		}
 		return c.JSON(fiber.Map{"message": "مدرک تایید شد", "status": "APPROVED"})
 	}

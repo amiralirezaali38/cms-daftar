@@ -18,6 +18,8 @@ interface DrawingViewerProps {
   document: DrawingDocument;
   mode: "STAFF" | "CLIENT";
   canPin?: boolean;
+  officeName?: string;
+  showWatermark?: boolean;
   onClose: () => void;
   onPinsChanged?: () => void;
 }
@@ -26,6 +28,8 @@ export default function DrawingViewer({
   document: doc,
   mode,
   canPin = true,
+  officeName = "دفتر فنی",
+  showWatermark = true,
   onClose,
   onPinsChanged,
 }: DrawingViewerProps) {
@@ -295,6 +299,26 @@ export default function DrawingViewer({
                     }
                     draggable={false}
                   />
+
+                  {/* Dynamic RTL Office-Name Watermark Overlay (removed automatically upon final approval) */}
+                  {showWatermark &&
+                    doc.status !== "APPROVED" &&
+                    activeVersion.status !== "APPROVED" &&
+                    doc.category !== "CLIENT_DOC" && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 overflow-hidden rounded-lg grid grid-cols-2 grid-rows-3 place-items-center"
+                      >
+                        {Array.from({ length: 6 }).map((_, i) => (
+                          <span
+                            key={i}
+                            className="text-red-600/35 font-extrabold text-sm sm:text-xl -rotate-24 select-none whitespace-nowrap drop-shadow-sm"
+                          >
+                            {officeName} — پیش‌نویس
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                   {/* Existing Pins — positioned strictly by % of the exact image box */}
                   {pins.map((pin) => {

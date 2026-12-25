@@ -10,17 +10,19 @@ import (
 
 	"github.com/daftar-fani/backend/internal/middleware"
 	"github.com/daftar-fani/backend/internal/models"
+	"github.com/daftar-fani/backend/internal/sms"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 type ProjectHandler struct {
-	db *gorm.DB
+	db  *gorm.DB
+	sms *sms.Service
 }
 
-func NewProjectHandler(db *gorm.DB) *ProjectHandler {
-	return &ProjectHandler{db: db}
+func NewProjectHandler(db *gorm.DB, smsSvc *sms.Service) *ProjectHandler {
+	return &ProjectHandler{db: db, sms: smsSvc}
 }
 
 func (h *ProjectHandler) getQueueMode() string {
@@ -648,11 +650,34 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 	}
 
 	// SECURITY LOCK: Completed steps are strictly read-only unless a 2-minute admin override unlock is active
-	if step.Status == models.StepStatusCompleted && !h.isProjectTemporarilyUnlocked(projectID) {
+	unlocked := h.isProjectTemporarilyUnlocked(projectID)
+	if step.Status == models.StepStatusCompleted && !unlocked {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
 			"error": "این مرحله تکمیل و قفل شده است؛ برای ویرایش موقت از دکمه باز کردن قفل (کد ۱۲۳۴) استفاده کنید.",
 		})
 	}
+
+	// SEQUENTIAL LOCK: Prevent advancing future steps before blocking prior steps are done (e.g., تاییدیه نظام مهندسی unlocks discipline designs)
+	if !unlocked {
+		var allSteps []models.ProjectStep
+		_ = h.db.Where("project_id = ?", projectID).Order("order_index ASC, created_at ASC").Find(&allSteps).Error
+		targetIdx := -1
+		for i := range allSteps {
+			if allSteps[i].ID == step.ID {
+				targetIdx = i
+				break
+			}
+		}
+		if locked, blocker := isStepSequentiallyLocked(allSteps, targetIdx); locked {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+				"error": fmt.Sprintf("این مرحله تا تکمیل «%s» قفل است.", blocker),
+			})
+		}
+	}
+
+	var prevProject models.Project
+	_ = h.db.First(&prevProject, "id = ?", projectID).Error
+	wasCompleted := prevProject.Status == models.ProjectStatusCompleted
 
 	var body struct {
 		Status       *models.StepStatus `json:"status"`
@@ -664,6 +689,7 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فرمت اطلاعات نامعتبر است"})
 	}
 
+	movedToClient := false
 	err = h.db.Transaction(func(tx *gorm.DB) error {
 		if body.Status != nil {
 			step.Status = *body.Status
@@ -677,6 +703,7 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 			switch *body.Status {
 			case models.StepStatusWaitingClient:
 				step.BallInCourt = models.OwnerClient
+				movedToClient = true
 			case models.StepStatusWaitingOrg:
 				step.BallInCourt = models.OwnerOrg
 			case models.StepStatusWaitingPartner:
@@ -689,6 +716,9 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 		}
 		if body.BallInCourt != nil {
 			step.BallInCourt = *body.BallInCourt
+			if *body.BallInCourt == models.OwnerClient {
+				movedToClient = true
+			}
 		}
 		if body.Note != nil {
 			step.Note = *body.Note
@@ -699,6 +729,25 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 
 		if err := tx.Save(&step).Error; err != nil {
 			return err
+		}
+
+		// Auto-activate next pending step(s) when a step finishes
+		if step.Status == models.StepStatusCompleted || step.Status == models.StepStatusSkipped {
+			var allSteps []models.ProjectStep
+			_ = tx.Where("project_id = ?", projectID).Order("order_index ASC, created_at ASC").Find(&allSteps).Error
+			for i := range allSteps {
+				if allSteps[i].Status == models.StepStatusPending {
+					if locked, _ := isStepSequentiallyLocked(allSteps, i); !locked {
+						allSteps[i].Status = models.StepStatusInProgress
+						_ = tx.Save(&allSteps[i]).Error
+						if !allSteps[i].IsParallel {
+							break
+						}
+					} else {
+						break
+					}
+				}
+			}
 		}
 		return recalculateProject(tx, projectID)
 	})
@@ -711,7 +760,37 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 		return db.Order("order_index ASC, created_at ASC")
 	}).First(&project, "id = ?", projectID).Error
 
+	// Send SMS notification when ball moves to client (e.g., UTM map request)
+	if h.sms != nil && movedToClient && project.ClientPhone != "" {
+		_, _ = h.sms.Send(&project.ID, project.ClientPhone, "CLIENT", "BALL_TO_CLIENT", false)
+	}
+	// Send thank-you SMS when entire project completes!
+	if h.sms != nil && !wasCompleted && project.Status == models.ProjectStatusCompleted && project.ClientPhone != "" {
+		_, _ = h.sms.Send(&project.ID, project.ClientPhone, "CLIENT", "PROJECT_COMPLETED", false)
+	}
+
 	return c.JSON(fiber.Map{"project": project, "step": step})
+}
+
+func isStepSequentiallyLocked(steps []models.ProjectStep, targetIdx int) (bool, string) {
+	if targetIdx <= 0 || targetIdx >= len(steps) {
+		return false, ""
+	}
+	target := steps[targetIdx]
+	isDone := func(st models.StepStatus) bool {
+		return st == models.StepStatusCompleted || st == models.StepStatusSkipped
+	}
+	for i := 0; i < targetIdx; i++ {
+		prev := steps[i]
+		if target.IsParallel && prev.IsParallel {
+			// Parallel discipline steps (سازه/مکانیک/برق) do not block each other
+			continue
+		}
+		if !isDone(prev.Status) {
+			return true, prev.Title
+		}
+	}
+	return false, ""
 }
 
 func (h *ProjectHandler) AddStep(c *fiber.Ctx) error {

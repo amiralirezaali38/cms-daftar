@@ -75,7 +75,7 @@ func main() {
 	settingsHandler := handlers.NewSettingsHandler(db)
 	storageHandler := handlers.NewStorageHandler(store)
 	templateHandler := handlers.NewTemplateHandler(db)
-	projectHandler := handlers.NewProjectHandler(db)
+	projectHandler := handlers.NewProjectHandler(db, smsSvc)
 	dashboardHandler := handlers.NewDashboardHandler(db)
 	calendarHandler := handlers.NewCalendarHandler(db)
 	docHandler := handlers.NewDocumentHandler(db, cfg, store)
