@@ -349,6 +349,7 @@ type CreateProjectRequest struct {
 	TemplateID       string                 `json:"template_id"`
 	Priority         models.ProjectPriority `json:"priority"`
 	DueDate          string                 `json:"due_date"` // YYYY-MM-DD
+	ContractAmount   int64                  `json:"contract_amount"`
 }
 
 func (h *ProjectHandler) Create(c *fiber.Ctx) error {
@@ -432,6 +433,15 @@ func (h *ProjectHandler) Create(c *fiber.Ctx) error {
 	err := h.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&project).Error; err != nil {
 			return err
+		}
+
+		if req.ContractAmount > 0 {
+			_ = tx.Create(&models.ProjectContract{
+				ProjectID:   project.ID,
+				TotalAmount: req.ContractAmount,
+				Currency:    "تومان",
+				Notes:       fmt.Sprintf("تعرفه ثبت‌شده هنگام ایجاد پروژه (%s)", project.UsageType),
+			}).Error
 		}
 
 		if len(tplSteps) > 0 {

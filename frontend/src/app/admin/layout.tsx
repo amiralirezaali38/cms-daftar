@@ -113,12 +113,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       visible: Boolean(settings["workflow.conflict_calendar"]),
     },
     {
-      href: "/admin#finance",
+      href: "/admin/finance",
       label: "امور مالی و اقساط",
       icon: Wallet,
       visible: Boolean(settings["modules.finance"]),
       allowedRoles: ["OWNER", "SECRETARY"],
-      badge: "فاز ۳",
     },
     {
       href: "/admin/partners",
@@ -148,20 +147,18 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       allowedRoles: ["OWNER", "TECH_PARTNER"],
     },
     {
-      href: "/admin#stamp",
+      href: "/admin/stamps",
       label: "مُهر دیجیتال",
       icon: Stamp,
       visible: Boolean(settings["modules.digital_stamp"]),
       allowedRoles: ["OWNER"],
-      badge: "فاز ۴",
     },
     {
-      href: "/admin#pdf",
+      href: "/admin/reports",
       label: "شناسنامه PDF",
       icon: FileText,
       visible: Boolean(settings["modules.pdf_report"]),
       allowedRoles: ["OWNER", "TECH_PARTNER"],
-      badge: "فاز ۴",
     },
     {
       href: "/admin/portfolio",

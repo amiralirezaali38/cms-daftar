@@ -564,8 +564,8 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
                 const st = DOC_STATUS_META[doc.status] || DOC_STATUS_META.PENDING_REVIEW;
                 const maxFree = rules?.max_free_revisions ?? 3;
                 const exceeded = doc.revision_count >= maxFree;
-                const needsReview = doc.status === "PENDING_REVIEW";
                 const isApprovedDoc = doc.status === "APPROVED";
+                const needsReview = !isApprovedDoc;
                 const latestVer = doc.versions?.[0];
                 return (
                   <div

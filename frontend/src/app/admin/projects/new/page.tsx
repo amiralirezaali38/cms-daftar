@@ -26,6 +26,27 @@ export default function NewProjectPage() {
   const [priority, setPriority] = useState<ProjectPriority>("NORMAL");
   const [dueDate, setDueDate] = useState("");
   const [templateId, setTemplateId] = useState("");
+  const [contractAmount, setContractAmount] = useState("37500000");
+
+  // Auto-suggest contract price by usage_type × area_sqm
+  const USAGE_RATE_PER_SQM: Record<string, number> = {
+    مسکونی: 150000,
+    تجاری: 250000,
+    "تجاری-مسکونی": 220000,
+    ویلایی: 220000,
+    بازسازی: 180000,
+    اداری: 200000,
+    سوله: 90000,
+    سازه: 120000,
+    تاسیسات: 100000,
+  };
+  useEffect(() => {
+    const rate = USAGE_RATE_PER_SQM[usageType] || 150000;
+    const area = Number(areaSqm) || 0;
+    if (area > 0) {
+      setContractAmount(String(Math.round(area * rate)));
+    }
+  }, [usageType, areaSqm]);
 
   useEffect(() => {
     api
@@ -64,7 +85,8 @@ export default function NewProjectPage() {
         priority,
         due_date: dueDate || undefined,
         template_id: templateId || undefined,
-      });
+        contract_amount: Number(contractAmount) || 0,
+      } as Parameters<typeof api.createProject>[0]);
       router.replace(`/admin/projects/${res.project.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "خطا در ثبت پروژه جدید");
@@ -229,6 +251,23 @@ export default function NewProjectPage() {
                 onChange={setDueDate}
                 placeholder="انتخاب تاریخ سررسید شمسی..."
               />
+            </div>
+
+            <div className="sm:col-span-2 space-y-1.5">
+              <label htmlFor="p-price" className="block text-sm font-medium text-slate-700">
+                مبلغ قرارداد / تعرفه پیشنهادی بر اساس نوع و متراژ (تومان)
+              </label>
+              <input
+                id="p-price"
+                type="number"
+                min={0}
+                value={contractAmount}
+                onChange={(e) => setContractAmount(e.target.value)}
+                className="w-full rounded-xl border border-emerald-300 bg-emerald-50/40 px-3.5 py-2.5 text-sm font-bold text-emerald-900"
+              />
+              <p className="text-[11px] text-slate-500">
+                معادل: <strong>{(Number(contractAmount) || 0).toLocaleString("fa-IR")} تومان</strong> (با تغییر نوع پروژه یا متراژ خودکار محاسبه می‌شود و قابل ویرایش است)
+              </p>
             </div>
 
             <div className="sm:col-span-2 space-y-1.5">

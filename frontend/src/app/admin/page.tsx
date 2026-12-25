@@ -290,55 +290,42 @@ export default function AdminDashboardPage() {
               const ball = BALL_IN_COURT_META[prj.ball_in_court] || BALL_IN_COURT_META.OFFICE;
               const statusMeta = PROJECT_STATUS_META[prj.status] || PROJECT_STATUS_META.ACTIVE;
               return (
-                <Link
+                <div
                   key={prj.id}
-                  href={`/admin/projects/${prj.id}`}
-                  className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition"
+                  className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50 transition"
                 >
-                  <div className="space-y-1.5 min-w-0">
+                  <Link href={`/admin/projects/${prj.id}`} className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      {prj.queue_rank ? (
-                        <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-slate-900 text-white">
-                          صف #{prj.queue_rank}
-                        </span>
-                      ) : null}
-                      <span className="text-xs font-mono text-slate-500">{prj.code}</span>
-                      {prj.priority === "VIP" && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                          <Star className="w-3 h-3 fill-amber-500 text-amber-600" />
-                          VIP
-                        </span>
-                      )}
-                      <span
-                        className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${ball.badgeClass}`}
-                      >
-                        توپ: {ball.label}
+                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                        {prj.code}
                       </span>
-                      <span
-                        className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${statusMeta.badgeClass}`}
-                      >
+                      <span className="font-bold text-slate-900 text-sm">{prj.title}</span>
+                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${ball.badgeClass}`}>
+                        {ball.label}
+                      </span>
+                      <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${statusMeta.badgeClass}`}>
                         {statusMeta.label}
                       </span>
                     </div>
-                    <div className="text-sm font-bold text-slate-900 truncate">{prj.title}</div>
-                    <div className="text-xs text-slate-500">
-                      کارفرما: {prj.client_name} • {prj.usage_type} • {prj.area_sqm} متر
+                    <div className="text-xs text-slate-500 mt-1">
+                      کارفرما: {prj.client_name} • پیشرفت: {prj.progress_percent}%
                     </div>
-                  </div>
-
-                  <div className="w-full sm:w-44 shrink-0 space-y-1">
-                    <div className="flex items-center justify-between text-xs text-slate-600">
-                      <span>پیشرفت کل</span>
-                      <span className="font-bold text-emerald-700">{prj.progress_percent}%</span>
-                    </div>
-                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-emerald-600 rounded-full transition-all"
-                        style={{ width: `${prj.progress_percent}%` }}
-                      />
-                    </div>
-                  </div>
-                </Link>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const raw = window.prompt(`مبلغ قرارداد برای پروژه «${prj.title}» (تومان):`, "100000000");
+                      if (!raw) return;
+                      const amt = Number(raw.replace(/,/g, ""));
+                      if (!amt || amt <= 0) return;
+                      await api.upsertProjectContract(prj.id, { total_amount: amt, currency: "تومان", notes: "تایید قیمت از پیشخوان" });
+                      window.alert(`مبلغ ${amt.toLocaleString("fa-IR")} تومان برای پروژه «${prj.title}» ثبت و تایید شد.`);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold hover:bg-emerald-100 cursor-pointer shrink-0"
+                  >
+                    تعیین / تایید قیمت
+                  </button>
+                </div>
               );
             })}
           </div>
