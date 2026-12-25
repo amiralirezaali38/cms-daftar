@@ -678,6 +678,7 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 	var prevProject models.Project
 	_ = h.db.First(&prevProject, "id = ?", projectID).Error
 	wasCompleted := prevProject.Status == models.ProjectStatusCompleted
+	wasWaitingClient := prevProject.BallInCourt == models.OwnerClient
 
 	var body struct {
 		Status       *models.StepStatus `json:"status"`
@@ -760,13 +761,13 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 		return db.Order("order_index ASC, created_at ASC")
 	}).First(&project, "id = ?", projectID).Error
 
-	// Send SMS notification when ball moves to client (e.g., UTM map request)
-	if h.sms != nil && movedToClient && project.ClientPhone != "" {
-		_, _ = h.sms.Send(&project.ID, project.ClientPhone, "CLIENT", "BALL_TO_CLIENT", false)
+	// Send SMS notification whenever the ball transitions to client (explicit OR auto-activated next step like «تایید کارفرما»)
+	if h.sms != nil && (movedToClient || (!wasWaitingClient && project.BallInCourt == models.OwnerClient)) && project.ClientPhone != "" {
+		_, _ = h.sms.Send(&project.ID, project.ClientPhone, "CLIENT", "BALL_TO_CLIENT", true)
 	}
 	// Send thank-you SMS when entire project completes!
 	if h.sms != nil && !wasCompleted && project.Status == models.ProjectStatusCompleted && project.ClientPhone != "" {
-		_, _ = h.sms.Send(&project.ID, project.ClientPhone, "CLIENT", "PROJECT_COMPLETED", false)
+		_, _ = h.sms.Send(&project.ID, project.ClientPhone, "CLIENT", "PROJECT_COMPLETED", true)
 	}
 
 	return c.JSON(fiber.Map{"project": project, "step": step})

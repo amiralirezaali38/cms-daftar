@@ -311,6 +311,27 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
           </div>
         </section>
 
+        {/* Prominent Client Action Required Alert Banner */}
+        {kycComplete && (project.status === "WAITING_CLIENT" || project.ball_in_court === "CLIENT") && (
+          <section className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+            <div className="space-y-1">
+              <h2 className="text-sm font-extrabold text-amber-950">
+                نوبت اقدام شماست: پرونده منتظر بررسی و تایید کارفرما است
+              </h2>
+              <p className="text-xs text-amber-900">
+                لطفاً نقشه یا مدرک ارسال‌شده را در بخش «نقشه‌ها و تاییدیه‌ها» مشاهده کرده و تایید یا درخواست اصلاحیه ثبت کنید.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab("drawings")}
+              className="px-4 py-2.5 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer shrink-0"
+            >
+              رفتن به نقشه‌ها و تایید
+            </button>
+          </section>
+        )}
+
         {/* Client Login Credentials Reminder Card */}
         <section className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="space-y-1">

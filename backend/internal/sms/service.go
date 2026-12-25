@@ -41,8 +41,8 @@ func (s *Service) Send(projectID *uuid.UUID, phone, recipientType, eventKey stri
 		Status:         "QUEUED",
 	}
 
-	// Check quiet hours unless urgent
-	if !urgent && s.isQuietHour() {
+	// Check quiet hours unless urgent or running in mock/dev testing mode
+	if !urgent && s.cfg.SMSProvider != "mock" && s.cfg.SMSProvider != "" && s.isQuietHour() {
 		entry.Status = "QUEUED"
 		entry.ErrorMsg = "queued_for_allowed_hours"
 		_ = s.db.Create(&entry).Error
