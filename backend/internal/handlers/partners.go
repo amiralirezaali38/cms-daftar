@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/daftar-fani/backend/internal/config"
 	"github.com/daftar-fani/backend/internal/middleware"
 	"github.com/daftar-fani/backend/internal/models"
 	"github.com/daftar-fani/backend/internal/sms"
@@ -22,12 +23,13 @@ import (
 
 type PartnerHandler struct {
 	db    *gorm.DB
+	cfg   *config.Config
 	store storage.Provider
 	sms   *sms.Service
 }
 
-func NewPartnerHandler(db *gorm.DB, store storage.Provider, smsSvc *sms.Service) *PartnerHandler {
-	return &PartnerHandler{db: db, store: store, sms: smsSvc}
+func NewPartnerHandler(db *gorm.DB, cfg *config.Config, store storage.Provider, smsSvc *sms.Service) *PartnerHandler {
+	return &PartnerHandler{db: db, cfg: cfg, store: store, sms: smsSvc}
 }
 
 func (h *PartnerHandler) List(c *fiber.Ctx) error {
@@ -173,17 +175,22 @@ func (h *PartnerHandler) CreateAssignment(c *fiber.Ctx) error {
 		stepID = &parsed
 	}
 
-	// Auto-attach the project's latest Phase 1 / Architectural PLAN files so the partner can download & edit them directly
+	// Auto-attach the project's latest Phase 1 / Architectural PLAN files & record BaseVersionID
 	baseFiles := body.BaseFiles
+	var baseVersionID *uuid.UUID
 	if len(baseFiles) == 0 {
 		var planDocs []models.DrawingDocument
-		_ = h.db.Where("project_id = ? AND category = ?", projectID, models.CatPlan).
+		_ = h.db.Where("project_id = ? AND category IN ? AND visibility <> ?", projectID, []models.DocumentCategory{models.CatPlan, models.CatPlanP1, models.CatPlanP2}, models.VisInternal).
 			Preload("Versions", func(db *gorm.DB) *gorm.DB { return db.Order("version_number DESC").Limit(1) }).
 			Order("created_at DESC").
 			Find(&planDocs).Error
 		for _, d := range planDocs {
 			if len(d.Versions) > 0 {
 				v := d.Versions[0]
+				if baseVersionID == nil {
+					vid := v.ID
+					baseVersionID = &vid
+				}
 				baseFiles = append(baseFiles, v.ID.String())
 			}
 		}
@@ -193,6 +200,7 @@ func (h *PartnerHandler) CreateAssignment(c *fiber.Ctx) error {
 		ProjectID:        projectID,
 		StepID:           stepID,
 		PartnerID:        partnerID,
+		BaseVersionID:    baseVersionID,
 		AccessToken:      generateSecureToken(18),
 		Status:           models.AssignAssigned,
 		DueDate:          dueDate,
@@ -230,6 +238,8 @@ func partnerSpecialtyToDocCategory(spec models.PartnerSpecialty) models.Document
 		return models.CatMechanical
 	case models.SpecElectrical:
 		return models.CatElectrical
+	case models.SpecFacade:
+		return models.CatFacade
 	default:
 		return models.CatOther
 	}
@@ -365,8 +375,11 @@ func (h *PartnerHandler) ReviewAssignment(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه ارجاع نامعتبر است"})
 	}
 	var body struct {
-		Action      string `json:"action"` // APPROVED | REVISION_REQUESTED
-		ManagerNote string `json:"manager_note"`
+		Action          string       `json:"action"` // APPROVED | REVISION_REQUESTED
+		ManagerNote     string       `json:"manager_note"`
+		QaChecked       bool         `json:"qa_checked"`
+		QaChecklistJSON models.JSONB `json:"qa_checklist_json"`
+		PublishToClient *bool        `json:"publish_to_client"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فرمت اطلاعات نامعتبر است"})
@@ -380,19 +393,26 @@ func (h *PartnerHandler) ReviewAssignment(c *fiber.Ctx) error {
 	if approved {
 		a.Status = models.AssignApproved
 		a.ApprovedAt = &now
+		a.ArchChangedAlert = false
+		a.QaChecked = body.QaChecked
+		if body.QaChecklistJSON != nil {
+			a.QaChecklistJSON = body.QaChecklistJSON
+		}
 	} else {
 		a.Status = models.AssignRevisionRequested
 	}
 	a.ManagerNote = strings.TrimSpace(body.ManagerNote)
+	publishClient := body.PublishToClient == nil || *body.PublishToClient
 
 	err = h.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Save(&a).Error; err != nil {
 			return err
 		}
 		if approved {
-			// Automatically publish partner output into project drawings & client lobby!
-			if err := publishPartnerOutputToProject(tx, &a, middleware.GetUserUUID(c)); err != nil {
-				return err
+			if publishClient {
+				if err := publishPartnerOutputToProject(tx, &a, middleware.GetUserUUID(c)); err != nil {
+					return err
+				}
 			}
 			_ = tx.Model(&models.DraftApprovalItem{}).
 				Where("assignment_id = ? AND status = ?", a.ID, "PENDING").
@@ -403,13 +423,51 @@ func (h *PartnerHandler) ReviewAssignment(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ثبت بررسی"})
 	}
-	return c.JSON(fiber.Map{"assignment": a, "published_to_client": approved})
+	return c.JSON(fiber.Map{"assignment": a, "published_to_client": approved && publishClient})
+}
+
+// ReopenAssignment allows re-opening an already APPROVED partner assignment when architecture changes.
+func (h *PartnerHandler) ReopenAssignment(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه ارجاع نامعتبر است"})
+	}
+	var body struct {
+		ManagerNote string `json:"manager_note"`
+	}
+	_ = c.BodyParser(&body)
+
+	var a models.PartnerAssignment
+	if err := h.db.Preload("Partner").First(&a, "id = ?", id).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "ارجاع یافت نشد"})
+	}
+	a.Status = models.AssignRevisionRequested
+	a.ApprovedAt = nil
+	a.ArchChangedAlert = true
+	if strings.TrimSpace(body.ManagerNote) != "" {
+		a.ManagerNote = strings.TrimSpace(body.ManagerNote)
+	} else {
+		a.ManagerNote = "بازگشایی مجدد ارجاع به دلیل تغییرات نقشه معماری"
+	}
+	if err := h.db.Save(&a).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در بازگشایی ارجاع"})
+	}
+	if h.sms != nil && a.Partner != nil && a.Partner.Phone != "" {
+		_, _ = h.sms.SendWithVars(&a.ProjectID, a.Partner.Phone, "PARTNER", "PARTNER_ASSIGNED", true, nil)
+	}
+	return c.JSON(fiber.Map{"assignment": a, "message": "ارجاع با موفقیت بازگشایی و به همکار اطلاع داده شد"})
 }
 
 // ==================== PUBLIC PARTNER LOBBY ====================
 
 func (h *PartnerHandler) GetPartnerLobby(c *fiber.Ctx) error {
 	token := c.Params("token")
+	if _, ok := middleware.ValidatePartnerCookie(c, h.cfg, token); !ok {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error":        "لطفاً ابتدا احراز هویت پیامکی (OTP) را انجام دهید",
+			"otp_required": true,
+		})
+	}
 	var a models.PartnerAssignment
 	err := h.db.
 		Where("access_token = ?", token).
@@ -420,9 +478,9 @@ func (h *PartnerHandler) GetPartnerLobby(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "لینک لابی مهندس همکار معتبر نیست"})
 	}
 
-	// Resolve downloadable base architectural files (latest Phase 1 / PLAN versions)
+	// Resolve downloadable base architectural files (non-INTERNAL PLAN versions)
 	var planDocs []models.DrawingDocument
-	_ = h.db.Where("project_id = ? AND category = ?", a.ProjectID, models.CatPlan).
+	_ = h.db.Where("project_id = ? AND category IN ? AND visibility <> ?", a.ProjectID, []models.DocumentCategory{models.CatPlan, models.CatPlanP1, models.CatPlanP2}, models.VisInternal).
 		Preload("Versions", func(db *gorm.DB) *gorm.DB { return db.Order("version_number DESC").Limit(1) }).
 		Order("created_at DESC").
 		Find(&planDocs).Error
@@ -432,24 +490,27 @@ func (h *PartnerHandler) GetPartnerLobby(c *fiber.Ctx) error {
 		if len(d.Versions) > 0 {
 			v := d.Versions[0]
 			baseFiles = append(baseFiles, fiber.Map{
-				"version_id":     v.ID,
-				"title":          d.Title,
-				"file_name":      v.FileName,
-				"file_ext":       v.FileExt,
-				"version_number": v.VersionNumber,
+				"version_id":         v.ID,
+				"title":              d.Title,
+				"file_name":          v.FileName,
+				"standard_file_name": v.StandardFileName,
+				"file_ext":           v.FileExt,
+				"version_number":     v.VersionNumber,
 			})
 		}
 	}
 
 	return c.JSON(fiber.Map{
 		"assignment": fiber.Map{
-			"id":               a.ID,
-			"status":           a.Status,
-			"due_date":         a.DueDate,
-			"manager_note":     a.ManagerNote,
-			"partner_note":     a.PartnerNote,
-			"output_file_name": a.OutputFileName,
-			"submitted_at":     a.SubmittedAt,
+			"id":                 a.ID,
+			"status":             a.Status,
+			"due_date":           a.DueDate,
+			"manager_note":       a.ManagerNote,
+			"partner_note":       a.PartnerNote,
+			"output_file_name":   a.OutputFileName,
+			"submitted_at":       a.SubmittedAt,
+			"base_version_id":    a.BaseVersionID,
+			"arch_changed_alert": a.ArchChangedAlert,
 		},
 		"partner_name": a.Partner.Name,
 		"specialty":    a.Partner.Specialty,
@@ -464,6 +525,9 @@ func (h *PartnerHandler) GetPartnerLobby(c *fiber.Ctx) error {
 
 func (h *PartnerHandler) UploadPartnerOutput(c *fiber.Ctx) error {
 	token := c.Params("token")
+	if _, ok := middleware.ValidatePartnerCookie(c, h.cfg, token); !ok {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "نشست احراز هویت همکار معتبر نیست"})
+	}
 	var a models.PartnerAssignment
 	if err := h.db.Where("access_token = ?", token).Preload("Project").First(&a).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "لینک معتبر نیست"})
@@ -572,11 +636,14 @@ func (h *PartnerHandler) RequestPartnerOTP(c *fiber.Ctx) error {
 	}
 
 	log.Printf("[DEV PARTNER OTP] token=%s phone=%s code=%s", token, phone, code)
-	return c.JSON(fiber.Map{
+	resp := fiber.Map{
 		"message":    "کد تایید به شماره موبایل شما ارسال شد",
 		"expires_at": otp.ExpiresAt,
-		"dev_code":   code,
-	})
+	}
+	if h.cfg != nil && h.cfg.AppEnv != "production" {
+		resp["dev_code"] = code
+	}
+	return c.JSON(resp)
 }
 
 func (h *PartnerHandler) VerifyPartnerOTP(c *fiber.Ctx) error {
@@ -612,5 +679,23 @@ func (h *PartnerHandler) VerifyPartnerOTP(c *fiber.Ctx) error {
 	now := time.Now()
 	otp.VerifiedAt = &now
 	_ = h.db.Save(&otp).Error
+
+	// Issue signed httpOnly cookie for server-side Partner OTP session enforcement
+	if signed, exp, err := middleware.GeneratePartnerJWT(h.cfg, &a); err == nil {
+		sameSite := "Lax"
+		if h.cfg.CookieSecure {
+			sameSite = "None"
+		}
+		c.Cookie(&fiber.Cookie{
+			Name:     middleware.PartnerCookieName,
+			Value:    signed,
+			Expires:  exp,
+			HTTPOnly: true,
+			Secure:   h.cfg.CookieSecure,
+			SameSite: sameSite,
+			Domain:   h.cfg.CookieDomain,
+			Path:     "/",
+		})
+	}
 	return c.JSON(fiber.Map{"verified": true, "message": "احراز هویت با موفقیت انجام شد"})
 }

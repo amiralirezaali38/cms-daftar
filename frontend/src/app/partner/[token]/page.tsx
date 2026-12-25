@@ -19,6 +19,7 @@ export default function PartnerLobbyPage() {
       status: string;
       manager_note?: string;
       output_file_name?: string;
+      arch_changed_alert?: boolean;
     };
     partner_name: string;
     specialty: PartnerSpecialty;
@@ -26,6 +27,7 @@ export default function PartnerLobbyPage() {
       version_id: string;
       title: string;
       file_name: string;
+      standard_file_name?: string;
       file_ext: string;
       version_number: number;
     }>;
@@ -49,10 +51,12 @@ export default function PartnerLobbyPage() {
       .getPartnerLobby(token)
       .then((res) => {
         setData(res);
+        setVerified(true);
         setLoading(false);
       })
-      .catch((e) => {
-        setError(e instanceof Error ? e.message : "لینک معتبر نیست");
+      .catch(() => {
+        // Server enforces OTP cookie; show OTP verification form cleanly
+        setVerified(false);
         setLoading(false);
       });
   }, [token]);
@@ -78,6 +82,8 @@ export default function PartnerLobbyPage() {
     setError(null);
     try {
       await api.verifyPartnerOTP(token, phone.trim(), otpCode.trim());
+      const res = await api.getPartnerLobby(token);
+      setData(res);
       setVerified(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "کد تایید اشتباه است");
@@ -123,7 +129,7 @@ export default function PartnerLobbyPage() {
     );
   }
 
-  if (!verified) {
+  if (!verified || !data) {
     return (
       <main className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm p-6 sm:p-8 space-y-5">
@@ -216,6 +222,11 @@ export default function PartnerLobbyPage() {
           <p className="text-xs text-slate-500">
             همکار: <strong>{data.partner_name}</strong> • کد پرونده: <span className="font-mono">{data.project.code}</span>
           </p>
+          {data.assignment.arch_changed_alert && (
+            <div className="p-3.5 rounded-xl bg-red-50 border-2 border-red-400 text-red-900 text-xs font-bold">
+              هشدار مهم: نسخه نقشه معماری مبنا تغییر کرده است! لطفاً آخرین فایل پایه را بررسی و خروجی خود را به‌روزرسانی کنید.
+            </div>
+          )}
           {data.assignment.manager_note && (
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 mt-2">
               توضیحات مدیر: {data.assignment.manager_note}

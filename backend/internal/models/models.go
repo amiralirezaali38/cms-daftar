@@ -316,6 +316,11 @@ type DocumentCategory string
 
 const (
 	CatPlan       DocumentCategory = "PLAN"
+	CatPlanP1     DocumentCategory = "PLAN_P1"
+	CatPlanP2     DocumentCategory = "PLAN_P2"
+	CatFacade     DocumentCategory = "FACADE"
+	CatInterior   DocumentCategory = "INTERIOR"
+	CatDetail     DocumentCategory = "DETAIL"
 	CatStructural DocumentCategory = "STRUCTURAL"
 	CatMechanical DocumentCategory = "MECHANICAL"
 	CatElectrical DocumentCategory = "ELECTRICAL"
@@ -377,23 +382,27 @@ func (d *DrawingDocument) BeforeCreate(tx *gorm.DB) error {
 func (DrawingDocument) TableName() string { return "drawing_documents" }
 
 type DrawingVersion struct {
-	ID            uuid.UUID     `gorm:"type:uuid;primaryKey" json:"id"`
-	DocumentID    uuid.UUID     `gorm:"type:uuid;index;not null" json:"document_id"`
-	VersionNumber int           `gorm:"not null;default:1" json:"version_number"`
-	Label         string        `gorm:"size:120" json:"label"`
-	FileKey       string        `gorm:"size:300;not null" json:"file_key"`
-	FileName      string        `gorm:"size:200;not null" json:"file_name"`
-	FileExt       string        `gorm:"size:16;not null" json:"file_ext"`
-	MimeType      string        `gorm:"size:100;not null" json:"mime_type"`
-	FileSize      int64         `gorm:"not null;default:0" json:"file_size"`
-	IsWatermarked bool          `gorm:"not null;default:false" json:"is_watermarked"`
-	Status        VersionStatus `gorm:"size:24;not null;default:'PENDING'" json:"status"`
-	ReviewNote    string        `gorm:"type:text" json:"review_note"`
-	ReviewedAt    *time.Time    `json:"reviewed_at"`
-	UploadedBy    *uuid.UUID    `gorm:"type:uuid" json:"uploaded_by"`
-	Pins          []DrawingPin  `gorm:"foreignKey:VersionID;constraint:OnDelete:CASCADE" json:"pins,omitempty"`
-	OpenPinsCount int           `gorm:"-" json:"open_pins_count"`
-	CreatedAt     time.Time     `json:"created_at"`
+	ID               uuid.UUID     `gorm:"type:uuid;primaryKey" json:"id"`
+	DocumentID       uuid.UUID     `gorm:"type:uuid;index;not null" json:"document_id"`
+	VersionNumber    int           `gorm:"not null;default:1" json:"version_number"`
+	Label            string        `gorm:"size:120" json:"label"`
+	Changelog        string        `gorm:"type:text" json:"changelog"`
+	ChangeType       string        `gorm:"size:24;not null;default:'MINOR'" json:"change_type"` // MINOR | REDESIGN
+	StandardFileName string        `gorm:"size:240" json:"standard_file_name"`
+	CarriedOpenPins  int           `gorm:"not null;default:0" json:"carried_open_pins"`
+	FileKey          string        `gorm:"size:300;not null" json:"file_key"`
+	FileName         string        `gorm:"size:200;not null" json:"file_name"`
+	FileExt          string        `gorm:"size:16;not null" json:"file_ext"`
+	MimeType         string        `gorm:"size:100;not null" json:"mime_type"`
+	FileSize         int64         `gorm:"not null;default:0" json:"file_size"`
+	IsWatermarked    bool          `gorm:"not null;default:false" json:"is_watermarked"`
+	Status           VersionStatus `gorm:"size:24;not null;default:'PENDING'" json:"status"`
+	ReviewNote       string        `gorm:"type:text" json:"review_note"`
+	ReviewedAt       *time.Time    `json:"reviewed_at"`
+	UploadedBy       *uuid.UUID    `gorm:"type:uuid" json:"uploaded_by"`
+	Pins             []DrawingPin  `gorm:"foreignKey:VersionID;constraint:OnDelete:CASCADE" json:"pins,omitempty"`
+	OpenPinsCount    int           `gorm:"-" json:"open_pins_count"`
+	CreatedAt        time.Time     `json:"created_at"`
 }
 
 func (v *DrawingVersion) BeforeCreate(tx *gorm.DB) error {
@@ -406,17 +415,22 @@ func (v *DrawingVersion) BeforeCreate(tx *gorm.DB) error {
 func (DrawingVersion) TableName() string { return "drawing_versions" }
 
 type DrawingPin struct {
-	ID         uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	VersionID  uuid.UUID `gorm:"type:uuid;index;not null" json:"version_id"`
-	PinNumber  int       `gorm:"not null;default:1" json:"pin_number"`
-	PageNumber int       `gorm:"not null;default:1" json:"page_number"`
-	XPercent   float64   `gorm:"not null" json:"x_percent"`
-	YPercent   float64   `gorm:"not null" json:"y_percent"`
-	Comment    string    `gorm:"type:text;not null" json:"comment"`
-	AuthorType string    `gorm:"size:16;not null;default:'CLIENT'" json:"author_type"` // CLIENT | STAFF
-	AuthorName string    `gorm:"size:120" json:"author_name"`
-	IsResolved bool      `gorm:"not null;default:false" json:"is_resolved"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID         uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	VersionID  uuid.UUID  `gorm:"type:uuid;index;not null" json:"version_id"`
+	PinNumber  int        `gorm:"not null;default:1" json:"pin_number"`
+	PageNumber int        `gorm:"not null;default:1" json:"page_number"`
+	XPercent   float64    `gorm:"not null" json:"x_percent"`
+	YPercent   float64    `gorm:"not null" json:"y_percent"`
+	Comment    string     `gorm:"type:text;not null" json:"comment"`
+	IssueType  string     `gorm:"size:24;not null;default:'REVISION'" json:"issue_type"` // RFI | CLASH | REVISION | NOTE
+	Priority   string     `gorm:"size:16;not null;default:'MEDIUM'" json:"priority"`     // LOW | MEDIUM | HIGH
+	Discipline string     `gorm:"size:32" json:"discipline"`
+	AssignedTo string     `gorm:"size:120" json:"assigned_to"`
+	DueDate    *time.Time `json:"due_date"`
+	AuthorType string     `gorm:"size:16;not null;default:'CLIENT'" json:"author_type"` // CLIENT | STAFF
+	AuthorName string     `gorm:"size:120" json:"author_name"`
+	IsResolved bool       `gorm:"not null;default:false" json:"is_resolved"`
+	CreatedAt  time.Time  `json:"created_at"`
 }
 
 func (p *DrawingPin) BeforeCreate(tx *gorm.DB) error {
@@ -618,6 +632,10 @@ type PartnerAssignment struct {
 	ProjectID        uuid.UUID        `gorm:"type:uuid;index;not null" json:"project_id"`
 	StepID           *uuid.UUID       `gorm:"type:uuid;index" json:"step_id"`
 	PartnerID        uuid.UUID        `gorm:"type:uuid;index;not null" json:"partner_id"`
+	BaseVersionID    *uuid.UUID       `gorm:"type:uuid" json:"base_version_id"`
+	ArchChangedAlert bool             `gorm:"not null;default:false" json:"arch_changed_alert"`
+	QaChecked        bool             `gorm:"not null;default:false" json:"qa_checked"`
+	QaChecklistJSON  JSONB            `gorm:"type:jsonb;not null;default:'{}'" json:"qa_checklist_json"`
 	AccessToken      string           `gorm:"size:96;uniqueIndex;not null" json:"access_token"`
 	Status           AssignmentStatus `gorm:"size:32;not null;default:'ASSIGNED'" json:"status"`
 	DueDate          *time.Time       `json:"due_date"`
@@ -712,6 +730,7 @@ type SmsLog struct {
 	RecipientPhone string     `gorm:"size:32;not null" json:"recipient_phone"`
 	RecipientType  string     `gorm:"size:24;not null;default:'CLIENT'" json:"recipient_type"` // CLIENT | PARTNER | OWNER
 	EventKey       string     `gorm:"size:64;not null" json:"event_key"`
+	RenderedBody   string     `gorm:"type:text" json:"rendered_body"`
 	Status         string     `gorm:"size:24;not null;default:'QUEUED'" json:"status"` // QUEUED | SENT | DELIVERED | FAILED
 	ProviderRef    string     `gorm:"size:128" json:"provider_ref"`
 	ErrorMsg       string     `gorm:"type:text" json:"error_msg"`
@@ -778,6 +797,49 @@ func (l *ConsultationLead) BeforeCreate(tx *gorm.DB) error {
 
 func (ConsultationLead) TableName() string { return "consultation_leads" }
 
+// ==================== FINANCE MODELS ====================
+
+type ProjectContract struct {
+	ID          uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	ProjectID   uuid.UUID  `gorm:"type:uuid;uniqueIndex;not null" json:"project_id"`
+	TotalAmount int64      `gorm:"not null;default:0" json:"total_amount"`
+	Currency    string     `gorm:"size:16;not null;default:'تومان'" json:"currency"`
+	SignedAt    *time.Time `json:"signed_at"`
+	Notes       string     `gorm:"type:text" json:"notes"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+func (c *ProjectContract) BeforeCreate(tx *gorm.DB) error {
+	if c.ID == uuid.Nil {
+		c.ID = uuid.New()
+	}
+	return nil
+}
+
+func (ProjectContract) TableName() string { return "project_contracts" }
+
+type ProjectPayment struct {
+	ID          uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	ProjectID   uuid.UUID  `gorm:"type:uuid;index;not null" json:"project_id"`
+	Title       string     `gorm:"size:160;not null" json:"title"`
+	Amount      int64      `gorm:"not null;default:0" json:"amount"`
+	DueDate     *time.Time `json:"due_date"`
+	PaidAt      *time.Time `json:"paid_at"`
+	Status      string     `gorm:"size:24;not null;default:'PENDING'" json:"status"` // PENDING | PAID | OVERDUE
+	ReceiptNote string     `gorm:"type:text" json:"receipt_note"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+func (p *ProjectPayment) BeforeCreate(tx *gorm.DB) error {
+	if p.ID == uuid.Nil {
+		p.ID = uuid.New()
+	}
+	return nil
+}
+
+func (ProjectPayment) TableName() string { return "project_payments" }
+
 func AutoMigrate(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&Setting{},
@@ -806,5 +868,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&SmsLog{},
 		&PortfolioProject{},
 		&ConsultationLead{},
+		&ProjectContract{},
+		&ProjectPayment{},
 	)
 }

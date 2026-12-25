@@ -35,6 +35,7 @@ import ProjectDocumentsTab from "@/components/ProjectDocumentsTab";
 import ProjectShareTab from "@/components/ProjectShareTab";
 import ProjectInspectionsTab from "@/components/ProjectInspectionsTab";
 import ProjectPartnersTab from "@/components/ProjectPartnersTab";
+import ProjectFinanceTab from "@/components/ProjectFinanceTab";
 import VoiceNoteRecorder from "@/components/VoiceNoteRecorder";
 
 export default function ProjectDetailPage() {
@@ -46,15 +47,16 @@ export default function ProjectDetailPage() {
     | "documents"
     | "inspections"
     | "partners"
+    | "finance"
     | "share"
     | null;
 
-  const [activeTab, setActiveTab] = useState<"timeline" | "documents" | "inspections" | "partners" | "share">(
+  const [activeTab, setActiveTab] = useState<"timeline" | "documents" | "inspections" | "partners" | "finance" | "share">(
     tabParam || "timeline"
   );
 
   useEffect(() => {
-    if (tabParam && ["timeline", "documents", "inspections", "partners", "share"].includes(tabParam)) {
+    if (tabParam && ["timeline", "documents", "inspections", "partners", "finance", "share"].includes(tabParam)) {
       setActiveTab(tabParam);
     }
   }, [tabParam]);
@@ -418,6 +420,7 @@ export default function ProjectDetailPage() {
             { id: "documents", label: "نقشه‌ها و مدارک" },
             { id: "inspections", label: "بازدید کارگاه" },
             { id: "partners", label: "ارجاع به همکاران" },
+            { id: "finance", label: "مالی و اقساط" },
             { id: "share", label: "لینک مهمان و QR" },
           ] as const
         ).map((tab) => (
@@ -459,6 +462,7 @@ export default function ProjectDetailPage() {
       {activeTab === "partners" && (
         <ProjectPartnersTab projectId={projectId} onStatusChanged={loadProject} />
       )}
+      {activeTab === "finance" && <ProjectFinanceTab projectId={projectId} />}
       {activeTab === "share" && <ProjectShareTab projectId={projectId} />}
 
       {activeTab === "timeline" && (

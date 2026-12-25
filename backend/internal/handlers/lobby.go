@@ -229,11 +229,17 @@ func (h *LobbyHandler) GetProject(c *fiber.Ctx) error {
 		}
 	}
 
+	var financeData any
+	if getSettingBool(h.db, "modules.finance", true) {
+		financeData = buildFinanceSummary(h.db, project.ID)
+	}
+
 	return c.JSON(fiber.Map{
 		"office_name": officeName,
 		"project":     project,
 		"queue_rank":  queueRank,
 		"documents":   docs,
+		"finance":     financeData,
 		"rules": fiber.Map{
 			"show_queue":            showQueue,
 			"max_free_revisions":    getSettingInt(h.db, "revisions.max_free", 3),
@@ -376,7 +382,26 @@ func (h *LobbyHandler) ReviewDocument(c *fiber.Ctx) error {
 					"reviewed_at": now,
 				}).Error
 			}
-			// AUTO-SYNC: Bounce project back to architect (OFFICE) with revision note
+			// AUTO-SYNC: Bounce project back to architect (OFFICE) and RE-OPEN linked/approval step if previously COMPLETED
+			if doc.StepID != nil {
+				_ = tx.Model(&models.ProjectStep{}).
+					Where("id = ? AND project_id = ?", *doc.StepID, *projectID).
+					Updates(map[string]any{
+						"status":        models.StepStatusInProgress,
+						"ball_in_court": models.OwnerOffice,
+						"completed_at":  nil,
+						"note":          "بازگشایی خودکار جهت اعمال اصلاحیه کارفرما: " + body.Reason,
+					}).Error
+			}
+			_ = tx.Model(&models.ProjectStep{}).
+				Where("project_id = ? AND (requires_client_approval = ? OR title LIKE ?) AND status = ?",
+					*projectID, true, "%تایید کارفرما%", models.StepStatusCompleted).
+				Updates(map[string]any{
+					"status":        models.StepStatusInProgress,
+					"ball_in_court": models.OwnerOffice,
+					"completed_at":  nil,
+				}).Error
+			_ = recalculateProject(tx, *projectID)
 			_ = tx.Model(&models.Project{}).Where("id = ?", *projectID).Updates(map[string]any{
 				"status":        models.ProjectStatusActive,
 				"ball_in_court": models.OwnerOffice,
@@ -437,12 +462,21 @@ func (h *LobbyHandler) CreatePin(c *fiber.Ctx) error {
 		XPercent   float64 `json:"x_percent"`
 		YPercent   float64 `json:"y_percent"`
 		Comment    string  `json:"comment"`
+		IssueType  string  `json:"issue_type"`
+		Priority   string  `json:"priority"`
+		Discipline string  `json:"discipline"`
 	}
 	if err := c.BodyParser(&body); err != nil || strings.TrimSpace(body.Comment) == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "متن کامنت الزامی است"})
 	}
 	if body.PageNumber <= 0 {
 		body.PageNumber = 1
+	}
+	if body.IssueType == "" {
+		body.IssueType = "REVISION"
+	}
+	if body.Priority == "" {
+		body.Priority = "MEDIUM"
 	}
 
 	var maxPin int
@@ -455,6 +489,9 @@ func (h *LobbyHandler) CreatePin(c *fiber.Ctx) error {
 		XPercent:   body.XPercent,
 		YPercent:   body.YPercent,
 		Comment:    strings.TrimSpace(body.Comment),
+		IssueType:  strings.ToUpper(body.IssueType),
+		Priority:   strings.ToUpper(body.Priority),
+		Discipline: strings.TrimSpace(body.Discipline),
 		AuthorType: "CLIENT",
 		AuthorName: middleware.GetLobbyClientName(c),
 	}

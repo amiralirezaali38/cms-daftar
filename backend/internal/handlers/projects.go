@@ -690,6 +690,30 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فرمت اطلاعات نامعتبر است"})
 	}
 
+	// RBAC DRAFT QUEUE: INTERN & SECRETARY cannot directly complete/skip steps — route to manager approval queue
+	callerRole, _ := c.Locals(middleware.UserRoleContextKey).(models.UserRole)
+	if (callerRole == models.RoleIntern || callerRole == models.RoleSecretary) &&
+		body.Status != nil && (*body.Status == models.StepStatusCompleted || *body.Status == models.StepStatusSkipped) {
+		draft := models.DraftApprovalItem{
+			ProjectID:         projectID,
+			StepID:            &step.ID,
+			SubmittedByUserID: middleware.GetUserUUID(c),
+			ItemType:          "STEP_UPDATE",
+			Status:            "PENDING",
+			PayloadJSON: models.JSONB{
+				"step_title":       step.Title,
+				"requested_status": string(*body.Status),
+				"note":             body.Note,
+			},
+		}
+		_ = h.db.Create(&draft).Error
+		return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
+			"queued_for_approval": true,
+			"draft":               draft,
+			"message":             "تغییر وضعیت مرحله در کارتابل پیش‌نویس مدیر ثبت شد و پس از تایید اعمال می‌شود.",
+		})
+	}
+
 	movedToClient := false
 	err = h.db.Transaction(func(tx *gorm.DB) error {
 		if body.Status != nil {

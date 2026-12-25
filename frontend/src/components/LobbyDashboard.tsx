@@ -12,7 +12,8 @@ import {
   MessageSquareWarning,
   Upload,
 } from "lucide-react";
-import { api, type Project } from "@/lib/api";
+import { api, type FinanceSummary, type Project } from "@/lib/api";
+import { formatJalaliShort } from "@/lib/jalali";
 import { BALL_IN_COURT_META, STEP_STATUS_META } from "@/lib/phase2";
 import { DOC_CATEGORY_META, DOC_STATUS_META } from "@/lib/phase3";
 import type { DrawingDocument, LobbyRules } from "@/lib/phase3-types";
@@ -21,7 +22,7 @@ import DrawingViewer from "./DrawingViewer";
 export default function LobbyDashboard({ initialToken }: { initialToken?: string }) {
   const [loading, setLoading] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
-  const [activeTab, setActiveTab] = useState<"kyc" | "drawings" | "timeline">("kyc");
+  const [activeTab, setActiveTab] = useState<"kyc" | "drawings" | "timeline" | "finance">("kyc");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -35,6 +36,7 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
   const [project, setProject] = useState<Project | null>(null);
   const [queueRank, setQueueRank] = useState(0);
   const [documents, setDocuments] = useState<DrawingDocument[]>([]);
+  const [finance, setFinance] = useState<FinanceSummary | null>(null);
   const [rules, setRules] = useState<LobbyRules | null>(null);
 
   // Viewer & review state
@@ -56,6 +58,7 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
       setProject(res.project);
       setQueueRank(res.queue_rank);
       setDocuments(res.documents || []);
+      setFinance((res as unknown as { finance?: FinanceSummary | null }).finance || null);
       setRules(res.rules);
       setAuthenticated(true);
     } catch {
@@ -309,6 +312,33 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
               />
             </div>
           </div>
+
+          {/* Clear "Where are we now & Next Delivery Date" summary */}
+          {(() => {
+            const currentStep = (project.steps || []).find(
+              (s) => s.status !== "COMPLETED" && s.status !== "SKIPPED"
+            );
+            return (
+              <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-slate-500">مرحله فعلی پرونده:</div>
+                  <div className="font-bold text-slate-900 mt-0.5">
+                    {currentStep ? currentStep.title : "تمام مراحل تکمیل شده است ✓"}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-slate-500">تاریخ تحویل تخمینی مرحله بعدی:</div>
+                  <div className="font-bold text-emerald-700 mt-0.5">
+                    {currentStep?.due_date
+                      ? formatJalaliShort(currentStep.due_date)
+                      : project.due_date
+                      ? formatJalaliShort(project.due_date)
+                      : "در حال برنامه‌ریزی"}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </section>
 
         {/* Prominent Client Action Required Alert Banner */}
@@ -380,6 +410,17 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
               >
                 مراحل پرونده
               </button>
+              {finance && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("finance")}
+                  className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer ${
+                    activeTab === "finance" ? "bg-emerald-600 text-white" : "bg-white border border-slate-200 text-slate-700"
+                  }`}
+                >
+                  وضعیت مالی و اقساط
+                </button>
+              )}
             </>
           )}
         </nav>
@@ -650,6 +691,57 @@ export default function LobbyDashboard({ initialToken }: { initialToken?: string
                 <span>ارسال مدرک</span>
               </button>
             </form>
+          </section>
+        )}
+
+        {/* Finance Summary (shown ONLY on finance tab after KYC approved) */}
+        {kycComplete && activeTab === "finance" && finance && (
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+            <h2 className="text-base font-bold text-slate-900">وضعیت قرارداد و اقساط مالی</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-slate-500">مبلغ کل قرارداد</div>
+                <div className="font-extrabold text-slate-900 text-sm mt-1">
+                  {(finance.total_amount || 0).toLocaleString("fa-IR")} {finance.currency || "تومان"}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                <div className="text-emerald-700">پرداخت‌شده</div>
+                <div className="font-extrabold text-emerald-800 text-sm mt-1">
+                  {(finance.total_paid || 0).toLocaleString("fa-IR")} {finance.currency || "تومان"}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
+                <div className="text-amber-800">مانده</div>
+                <div className="font-extrabold text-amber-900 text-sm mt-1">
+                  {(finance.remaining || 0).toLocaleString("fa-IR")} {finance.currency || "تومان"}
+                </div>
+              </div>
+            </div>
+            <div className="space-y-2">
+              {(finance.payments || []).map((p) => (
+                <div key={p.id} className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                  <div>
+                    <div className="font-bold text-slate-900">{p.title}</div>
+                    <div className="text-slate-500">
+                      {p.amount.toLocaleString("fa-IR")} تومان
+                      {p.due_date ? ` • سررسید: ${formatJalaliShort(p.due_date)}` : ""}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full font-bold ${
+                      p.status === "PAID"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : p.status === "OVERDUE"
+                        ? "bg-red-100 text-red-700"
+                        : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {p.status === "PAID" ? "پرداخت‌شده" : p.status === "OVERDUE" ? "معوق" : "در انتظار پرداخت"}
+                  </span>
+                </div>
+              ))}
+            </div>
           </section>
         )}
 

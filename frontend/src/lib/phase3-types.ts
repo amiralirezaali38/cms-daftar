@@ -1,5 +1,10 @@
 export type DocumentCategory =
   | "PLAN"
+  | "PLAN_P1"
+  | "PLAN_P2"
+  | "FACADE"
+  | "INTERIOR"
+  | "DETAIL"
   | "STRUCTURAL"
   | "MECHANICAL"
   | "ELECTRICAL"
@@ -20,6 +25,11 @@ export interface DrawingPin {
   x_percent: number;
   y_percent: number;
   comment: string;
+  issue_type?: "RFI" | "CLASH" | "REVISION" | "NOTE";
+  priority?: "LOW" | "MEDIUM" | "HIGH";
+  discipline?: string;
+  assigned_to?: string;
+  due_date?: string | null;
   author_type: "CLIENT" | "STAFF";
   author_name: string;
   is_resolved: boolean;
@@ -31,6 +41,10 @@ export interface DrawingVersion {
   document_id: string;
   version_number: number;
   label: string;
+  changelog?: string;
+  change_type?: "MINOR" | "REDESIGN";
+  standard_file_name?: string;
+  carried_open_pins?: number;
   file_key: string;
   file_name: string;
   file_ext: string;

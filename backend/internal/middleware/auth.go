@@ -190,3 +190,52 @@ func GetLobbyClientName(c *fiber.Ctx) string {
 	}
 	return "کارفرما"
 }
+
+const PartnerCookieName = "daftar_partner_session"
+
+type PartnerClaims struct {
+	AssignmentID string `json:"assignment_id"`
+	ProjectID    string `json:"project_id"`
+	AccessToken  string `json:"access_token"`
+	TokenType    string `json:"token_type"`
+	jwt.RegisteredClaims
+}
+
+func GeneratePartnerJWT(cfg *config.Config, assignment *models.PartnerAssignment) (string, time.Time, error) {
+	expiresAt := time.Now().Add(48 * time.Hour)
+	claims := PartnerClaims{
+		AssignmentID: assignment.ID.String(),
+		ProjectID:    assignment.ProjectID.String(),
+		AccessToken:  assignment.AccessToken,
+		TokenType:    "PARTNER_OTP",
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   assignment.ID.String(),
+			ExpiresAt: jwt.NewNumericDate(expiresAt),
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+		},
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	signed, err := token.SignedString([]byte(cfg.JWTSecret))
+	return signed, expiresAt, err
+}
+
+func ValidatePartnerCookie(c *fiber.Ctx, cfg *config.Config, expectedToken string) (*PartnerClaims, bool) {
+	raw := c.Cookies(PartnerCookieName)
+	if raw == "" {
+		return nil, false
+	}
+	claims := &PartnerClaims{}
+	tok, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fiber.ErrUnauthorized
+		}
+		return []byte(cfg.JWTSecret), nil
+	})
+	if err != nil || !tok.Valid || claims.TokenType != "PARTNER_OTP" {
+		return nil, false
+	}
+	if expectedToken != "" && claims.AccessToken != expectedToken {
+		return nil, false
+	}
+	return claims, true
+}

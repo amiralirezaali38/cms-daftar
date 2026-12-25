@@ -755,4 +755,68 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ completed, tour_version }),
     }),
+
+  // Partner Reopen & Finance (Contracts / Installments)
+  reopenAssignment: (assignmentId: string, manager_note: string) =>
+    request<{ message: string }>(`/api/v1/assignments/${assignmentId}/reopen`, {
+      method: "POST",
+      body: JSON.stringify({ manager_note }),
+    }),
+  getProjectFinance: (projectId: string) =>
+    request<FinanceSummary>(`/api/v1/projects/${projectId}/finance`),
+  upsertProjectContract: (
+    projectId: string,
+    payload: { total_amount: number; currency?: string; signed_at?: string; notes?: string }
+  ) =>
+    request<FinanceSummary>(`/api/v1/projects/${projectId}/finance/contract`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  createProjectPayment: (
+    projectId: string,
+    payload: { title: string; amount: number; due_date?: string; status?: string; receipt_note?: string }
+  ) =>
+    request<FinanceSummary>(`/api/v1/projects/${projectId}/finance/payments`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateProjectPayment: (paymentId: string, payload: { status?: string; receipt_note?: string }) =>
+    request<FinanceSummary>(`/api/v1/finance/payments/${paymentId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteProjectPayment: (paymentId: string) =>
+    request<FinanceSummary>(`/api/v1/finance/payments/${paymentId}`, {
+      method: "DELETE",
+    }),
 };
+
+export interface ProjectContract {
+  id: string;
+  project_id: string;
+  total_amount: number;
+  currency: string;
+  signed_at?: string | null;
+  notes: string;
+}
+
+export interface ProjectPayment {
+  id: string;
+  project_id: string;
+  title: string;
+  amount: number;
+  due_date?: string | null;
+  paid_at?: string | null;
+  status: "PENDING" | "PAID" | "OVERDUE";
+  receipt_note: string;
+}
+
+export interface FinanceSummary {
+  contract: ProjectContract | null;
+  payments: ProjectPayment[];
+  total_amount: number;
+  total_paid: number;
+  total_pending: number;
+  remaining: number;
+  currency: string;
+}

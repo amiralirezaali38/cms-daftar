@@ -38,9 +38,14 @@ export default function ProjectDocumentsTab({
   const [stepId, setStepId] = useState("");
   const [file, setFile] = useState<File | null>(null);
 
-  // Viewer & Stamp modals
+  // Viewer, Stamp & Revision Upload modals
   const [viewerDoc, setViewerDoc] = useState<DrawingDocument | null>(null);
   const [stampDoc, setStampDoc] = useState<DrawingDocument | null>(null);
+  const [revModal, setRevModal] = useState<{ doc: DrawingDocument; file: File } | null>(null);
+  const [revLabel, setRevLabel] = useState("");
+  const [revChangeType, setRevChangeType] = useState<"MINOR" | "REDESIGN">("MINOR");
+  const [revChangelog, setRevChangelog] = useState("");
+  const [uploadingRev, setUploadingRev] = useState(false);
 
   const loadDocs = useCallback(async () => {
     setLoading(true);
@@ -85,18 +90,33 @@ export default function ProjectDocumentsTab({
     }
   };
 
-  const handleUploadRevision = async (doc: DrawingDocument, f: File | undefined) => {
+  const handleUploadRevision = (doc: DrawingDocument, f: File | undefined) => {
     if (!f) return;
     setError(null);
-    const label = window.prompt("برچسب نسخه جدید:", `نسخه ${(doc.versions?.length || 1) + 1} - اصلاحیه`);
+    setRevLabel(`نسخه ${(doc.versions?.length || 1) + 1} - اصلاحیه`);
+    setRevChangeType("MINOR");
+    setRevChangelog("");
+    setRevModal({ doc, file: f });
+  };
+
+  const submitRevisionModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!revModal) return;
+    setUploadingRev(true);
+    setError(null);
     const fd = new FormData();
-    fd.append("file", f);
-    if (label) fd.append("label", label);
+    fd.append("file", revModal.file);
+    fd.append("label", revLabel.trim());
+    fd.append("change_type", revChangeType);
+    fd.append("changelog", revChangelog.trim());
     try {
-      await api.uploadDocumentVersion(doc.id, fd);
+      await api.uploadDocumentVersion(revModal.doc.id, fd);
+      setRevModal(null);
       await loadDocs();
     } catch (err) {
       setError(err instanceof Error ? err.message : "خطا در آپلود نسخه جدید");
+    } finally {
+      setUploadingRev(false);
     }
   };
 
@@ -342,6 +362,77 @@ export default function ProjectDocumentsTab({
           onClose={() => setStampDoc(null)}
           onSuccess={loadDocs}
         />
+      )}
+
+      {revModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <form onSubmit={submitRevisionModal} className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-slate-900">
+              آپلود نسخه جدید: {revModal.doc.title}
+            </h3>
+            <p className="text-xs text-slate-500">
+              فایل انتخاب‌شده: <strong className="font-mono">{revModal.file.name}</strong> (نام استاندارد به‌صورت خودکار تولید می‌شود)
+            </p>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">برچسب نسخه</label>
+              <input
+                required
+                value={revLabel}
+                onChange={(e) => setRevLabel(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">نوع تغییر</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRevChangeType("MINOR")}
+                  className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                    revChangeType === "MINOR" ? "bg-emerald-50 border-emerald-400 text-emerald-800" : "border-slate-200 text-slate-600"
+                  }`}
+                >
+                  اصلاح جزئی (Minor)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRevChangeType("REDESIGN")}
+                  className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                    revChangeType === "REDESIGN" ? "bg-red-50 border-red-400 text-red-800" : "border-slate-200 text-slate-600"
+                  }`}
+                >
+                  بازطراحی کلی (Redesign)
+                </button>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">شرح تغییرات (Changelog)</label>
+              <textarea
+                rows={3}
+                value={revChangelog}
+                onChange={(e) => setRevChangelog(e.target.value)}
+                placeholder="تغییرات اعمال‌شده در این نسخه را بنویسید..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRevModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs text-slate-700 cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="submit"
+                disabled={uploadingRev}
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+              >
+                {uploadingRev ? "در حال آپلود..." : "ثبت نسخه جدید"}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

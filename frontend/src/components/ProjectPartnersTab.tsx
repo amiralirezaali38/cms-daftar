@@ -169,6 +169,21 @@ export default function ProjectPartnersTab({
                       {copiedId === a.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                       <span>کپی لینک لابی همکار</span>
                     </button>
+                    {a.status === "APPROVED" && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const reason = window.prompt("دلیل بازگشایی مجدد ارجاع (مثلاً تغییر نقشه معماری):", "تغییر نقشه معماری مبنا");
+                          if (reason === null) return;
+                          await api.reopenAssignment(a.id, reason);
+                          await loadData();
+                          onStatusChanged?.();
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-300 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
+                      >
+                        <span>بازگشایی مجدد (Re-open)</span>
+                      </button>
+                    )}
                     {a.status === "SUBMITTED" && (
                       <>
                         <button

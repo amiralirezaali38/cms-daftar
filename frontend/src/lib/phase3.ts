@@ -2,6 +2,11 @@ import type { DocumentCategory, DocumentStatus, DocumentVisibility } from "./pha
 
 export const DOC_CATEGORY_META: Record<DocumentCategory, string> = {
   PLAN: "پلان معماری",
+  PLAN_P1: "معماری فاز ۱",
+  PLAN_P2: "معماری فاز ۲",
+  FACADE: "طراحی نما (Facade)",
+  INTERIOR: "طراحی داخلی (Interior)",
+  DETAIL: "جزئیات اجرایی",
   STRUCTURAL: "نقشه سازه",
   MECHANICAL: "تاسیسات مکانیک",
   ELECTRICAL: "تاسیسات برق",

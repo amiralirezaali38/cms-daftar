@@ -12,6 +12,7 @@ import (
 	"github.com/daftar-fani/backend/internal/config"
 	"github.com/daftar-fani/backend/internal/middleware"
 	"github.com/daftar-fani/backend/internal/models"
+	"github.com/daftar-fani/backend/internal/sms"
 	"github.com/daftar-fani/backend/internal/stamp"
 	"github.com/daftar-fani/backend/internal/storage"
 	"github.com/gofiber/fiber/v2"
@@ -24,10 +25,38 @@ type DocumentHandler struct {
 	db    *gorm.DB
 	cfg   *config.Config
 	store storage.Provider
+	sms   *sms.Service
 }
 
-func NewDocumentHandler(db *gorm.DB, cfg *config.Config, store storage.Provider) *DocumentHandler {
-	return &DocumentHandler{db: db, cfg: cfg, store: store}
+func NewDocumentHandler(db *gorm.DB, cfg *config.Config, store storage.Provider, smsSvc *sms.Service) *DocumentHandler {
+	return &DocumentHandler{db: db, cfg: cfg, store: store, sms: smsSvc}
+}
+
+func buildStandardFileName(projectCode string, cat models.DocumentCategory, verNum int, ext string) string {
+	code := strings.TrimSpace(projectCode)
+	if code == "" {
+		code = "PRJ"
+	}
+	catCode := string(cat)
+	switch cat {
+	case models.CatPlan, models.CatPlanP1:
+		catCode = "ARC-P1"
+	case models.CatPlanP2:
+		catCode = "ARC-P2"
+	case models.CatStructural:
+		catCode = "STR"
+	case models.CatMechanical:
+		catCode = "MEC"
+	case models.CatElectrical:
+		catCode = "ELC"
+	case models.CatFacade:
+		catCode = "FAC"
+	case models.CatInterior:
+		catCode = "INT"
+	case models.CatDetail:
+		catCode = "DET"
+	}
+	return fmt.Sprintf("%s_%s_R%02d.%s", code, catCode, verNum, strings.ToLower(ext))
 }
 
 func getSettingBool(db *gorm.DB, key string, fallback bool) bool {
@@ -190,12 +219,20 @@ func (h *DocumentHandler) CreateDocument(c *fiber.Ctx) error {
 	}
 
 	userID := middleware.GetUserUUID(c)
+	callerRole, _ := c.Locals(middleware.UserRoleContextKey).(models.UserRole)
+	needsManagerApproval := callerRole == models.RoleIntern || callerRole == models.RoleSecretary
+	effectiveVis := visibility
+	if needsManagerApproval {
+		effectiveVis = models.VisInternal
+	}
+	stdName := buildStandardFileName(project.Code, category, 1, ext)
+
 	doc := models.DrawingDocument{
 		ProjectID:     projectID,
 		StepID:        stepID,
 		Title:         title,
 		Category:      category,
-		Visibility:    visibility,
+		Visibility:    effectiveVis,
 		RevisionCount: 0,
 		Status:        models.DocPendingReview,
 		CreatedBy:     userID,
@@ -207,16 +244,19 @@ func (h *DocumentHandler) CreateDocument(c *fiber.Ctx) error {
 			return err
 		}
 		ver = models.DrawingVersion{
-			DocumentID:    doc.ID,
-			VersionNumber: 1,
-			Label:         label,
-			FileKey:       res.Key,
-			FileName:      fileHeader.Filename,
-			FileExt:       ext,
-			MimeType:      mimeType,
-			FileSize:      fileHeader.Size,
-			Status:        models.VerPending,
-			UploadedBy:    userID,
+			DocumentID:       doc.ID,
+			VersionNumber:    1,
+			Label:            label,
+			Changelog:        strings.TrimSpace(c.FormValue("changelog")),
+			ChangeType:       "MINOR",
+			StandardFileName: stdName,
+			FileKey:          res.Key,
+			FileName:         fileHeader.Filename,
+			FileExt:          ext,
+			MimeType:         mimeType,
+			FileSize:         fileHeader.Size,
+			Status:           models.VerPending,
+			UploadedBy:       userID,
 		}
 		if err := tx.Create(&ver).Error; err != nil {
 			return err
@@ -224,6 +264,21 @@ func (h *DocumentHandler) CreateDocument(c *fiber.Ctx) error {
 		doc.CurrentVersionID = &ver.ID
 		if err := tx.Save(&doc).Error; err != nil {
 			return err
+		}
+		if needsManagerApproval {
+			return tx.Create(&models.DraftApprovalItem{
+				ProjectID:         projectID,
+				StepID:            stepID,
+				DocumentID:        &doc.ID,
+				SubmittedByUserID: userID,
+				ItemType:          "DOCUMENT_VERSION",
+				Status:            "PENDING",
+				PayloadJSON: models.JSONB{
+					"title":              doc.Title,
+					"standard_file_name": stdName,
+					"requested_vis":      string(visibility),
+				},
+			}).Error
 		}
 
 		// Auto-advance linked step on drawing upload (lock step if no client approval required)
@@ -325,40 +380,103 @@ func (h *DocumentHandler) UploadVersion(c *fiber.Ctx) error {
 	if label == "" {
 		label = fmt.Sprintf("نسخه %d - اصلاحیه", nextVer)
 	}
+	changelog := strings.TrimSpace(c.FormValue("changelog"))
+	changeType := strings.ToUpper(strings.TrimSpace(c.FormValue("change_type")))
+	if changeType != "REDESIGN" {
+		changeType = "MINOR"
+	}
+
+	var prj models.Project
+	_ = h.db.First(&prj, "id = ?", doc.ProjectID).Error
+	stdName := buildStandardFileName(prj.Code, doc.Category, nextVer, ext)
+
+	// Count open pins from previous version so they are summarized/carried forward
+	var openPins int64
+	if doc.CurrentVersionID != nil {
+		_ = h.db.Model(&models.DrawingPin{}).Where("version_id = ? AND is_resolved = ?", *doc.CurrentVersionID, false).Count(&openPins).Error
+	}
+
+	callerRole, _ := c.Locals(middleware.UserRoleContextKey).(models.UserRole)
+	needsManagerApproval := callerRole == models.RoleIntern || callerRole == models.RoleSecretary
 
 	var ver models.DrawingVersion
 	err = h.db.Transaction(func(tx *gorm.DB) error {
 		ver = models.DrawingVersion{
-			DocumentID:    doc.ID,
-			VersionNumber: nextVer,
-			Label:         label,
-			FileKey:       res.Key,
-			FileName:      fileHeader.Filename,
-			FileExt:       ext,
-			MimeType:      mimeType,
-			FileSize:      fileHeader.Size,
-			Status:        models.VerPending,
-			UploadedBy:    middleware.GetUserUUID(c),
+			DocumentID:       doc.ID,
+			VersionNumber:    nextVer,
+			Label:            label,
+			Changelog:        changelog,
+			ChangeType:       changeType,
+			StandardFileName: stdName,
+			CarriedOpenPins:  int(openPins),
+			FileKey:          res.Key,
+			FileName:         fileHeader.Filename,
+			FileExt:          ext,
+			MimeType:         mimeType,
+			FileSize:         fileHeader.Size,
+			Status:           models.VerPending,
+			UploadedBy:       middleware.GetUserUUID(c),
 		}
 		if err := tx.Create(&ver).Error; err != nil {
 			return err
 		}
+		if needsManagerApproval {
+			return tx.Create(&models.DraftApprovalItem{
+				ProjectID:         doc.ProjectID,
+				StepID:            doc.StepID,
+				DocumentID:        &doc.ID,
+				SubmittedByUserID: middleware.GetUserUUID(c),
+				ItemType:          "DOCUMENT_VERSION",
+				Status:            "PENDING",
+				PayloadJSON: models.JSONB{
+					"title":              doc.Title,
+					"version_number":     nextVer,
+					"standard_file_name": stdName,
+					"changelog":          changelog,
+				},
+			}).Error
+		}
 		doc.CurrentVersionID = &ver.ID
 		doc.RevisionCount = doc.RevisionCount + 1
 		doc.Status = models.DocPendingReview
-		return tx.Save(&doc).Error
+		if err := tx.Save(&doc).Error; err != nil {
+			return err
+		}
+
+		// WORKFLOW SYNC: Update linked step & BallInCourt to CLIENT on new client-visible version
+		if doc.Visibility == models.VisClient {
+			if doc.StepID != nil {
+				_ = tx.Model(&models.ProjectStep{}).Where("id = ?", *doc.StepID).Updates(map[string]any{
+					"status":        models.StepStatusWaitingClient,
+					"ball_in_court": models.OwnerClient,
+				}).Error
+			}
+			_ = recalculateProject(tx, doc.ProjectID)
+		}
+		return nil
 	})
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ذخیره نسخه جدید"})
 	}
 
-	// Architectural revision coordination alert if active partner assignments exist
-	if doc.Category == models.CatPlan {
-		var activeCount int64
-		_ = h.db.Model(&models.PartnerAssignment{}).
-			Where("project_id = ? AND status IN ?", doc.ProjectID, []models.AssignmentStatus{models.AssignAssigned, models.AssignInProgress, models.AssignSubmitted}).
-			Count(&activeCount).Error
-		if activeCount > 0 {
+	// Notify client via SMS when a new version is published for review
+	if !needsManagerApproval && doc.Visibility == models.VisClient && h.sms != nil && prj.ClientPhone != "" {
+		_, _ = h.sms.SendWithVars(&doc.ProjectID, prj.ClientPhone, "CLIENT", "BALL_TO_CLIENT", true, map[string]string{"step": doc.Title})
+	}
+
+	// Active architectural revision alert: flag ALL partner assignments & notify them via SMS
+	if !needsManagerApproval && (doc.Category == models.CatPlan || doc.Category == models.CatPlanP1 || doc.Category == models.CatPlanP2) {
+		var assignments []models.PartnerAssignment
+		_ = h.db.Preload("Partner").Where("project_id = ?", doc.ProjectID).Find(&assignments).Error
+		if len(assignments) > 0 {
+			_ = h.db.Model(&models.PartnerAssignment{}).Where("project_id = ?", doc.ProjectID).Update("arch_changed_alert", true).Error
+			for _, a := range assignments {
+				if h.sms != nil && a.Partner != nil && a.Partner.Phone != "" {
+					_, _ = h.sms.SendWithVars(&doc.ProjectID, a.Partner.Phone, "PARTNER", "PARTNER_ASSIGNED", true, map[string]string{
+						"step": fmt.Sprintf("تغییر نسخه معماری (%s)", stdName),
+					})
+				}
+			}
 			_ = h.db.Create(&models.AuditLog{
 				UserID:     middleware.GetUserUUID(c),
 				IP:         middleware.GetRealIP(c),
@@ -367,14 +485,19 @@ func (h *DocumentHandler) UploadVersion(c *fiber.Ctx) error {
 				EntityID:   doc.ID.String(),
 				MetaJSON: models.JSONB{
 					"project_id":                 doc.ProjectID.String(),
-					"active_partner_assignments": activeCount,
+					"active_partner_assignments": len(assignments),
 					"version_number":             ver.VersionNumber,
+					"change_type":                changeType,
 				},
 			}).Error
 		}
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"version": ver, "document": doc})
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"version":             ver,
+		"document":            doc,
+		"queued_for_approval": needsManagerApproval,
+	})
 }
 
 // ServeFile securely streams a drawing version file after checking staff, lobby, or guest access.
@@ -400,10 +523,14 @@ func (h *DocumentHandler) ServeFile(c *fiber.Ctx) error {
 	partnerToken := strings.TrimSpace(c.Query("partner_token"))
 
 	if partnerToken != "" {
-		var pa models.PartnerAssignment
-		if err := h.db.Where("access_token = ?", partnerToken).First(&pa).Error; err == nil {
-			if pa.ProjectID == doc.ProjectID && doc.Category == models.CatPlan {
-				authorized = true
+		// SECURITY: Require verified Partner OTP session cookie AND forbid INTERNAL documents!
+		if _, ok := middleware.ValidatePartnerCookie(c, h.cfg, partnerToken); ok {
+			var pa models.PartnerAssignment
+			if err := h.db.Where("access_token = ?", partnerToken).First(&pa).Error; err == nil {
+				isArchPlan := doc.Category == models.CatPlan || doc.Category == models.CatPlanP1 || doc.Category == models.CatPlanP2
+				if pa.ProjectID == doc.ProjectID && isArchPlan && doc.Visibility != models.VisInternal {
+					authorized = true
+				}
 			}
 		}
 	} else if guestToken != "" {
@@ -437,6 +564,16 @@ func (h *DocumentHandler) ServeFile(c *fiber.Ctx) error {
 						authorized = true
 					}
 				}
+			}
+		}
+		// PUBLIC PORTFOLIO: Allow read-only access for non-INTERNAL, non-CLIENT_DOC files of published portfolio projects
+		if !authorized && doc.Visibility != models.VisInternal && doc.Category != models.CatClientDoc {
+			var pfCnt int64
+			_ = h.db.Model(&models.PortfolioProject{}).
+				Where("project_id = ? AND is_published = ?", doc.ProjectID, true).
+				Count(&pfCnt).Error
+			if pfCnt > 0 {
+				authorized = true
 			}
 		}
 	}
@@ -498,12 +635,27 @@ func (h *DocumentHandler) CreatePin(c *fiber.Ctx) error {
 		XPercent   float64 `json:"x_percent"`
 		YPercent   float64 `json:"y_percent"`
 		Comment    string  `json:"comment"`
+		IssueType  string  `json:"issue_type"`
+		Priority   string  `json:"priority"`
+		Discipline string  `json:"discipline"`
+		AssignedTo string  `json:"assigned_to"`
+		DueDate    string  `json:"due_date"`
 	}
 	if err := c.BodyParser(&body); err != nil || strings.TrimSpace(body.Comment) == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "متن کامنت پین الزامی است"})
 	}
 	if body.PageNumber <= 0 {
 		body.PageNumber = 1
+	}
+	if body.IssueType == "" {
+		body.IssueType = "REVISION"
+	}
+	if body.Priority == "" {
+		body.Priority = "MEDIUM"
+	}
+	var due *time.Time
+	if parsed, err := time.Parse("2006-01-02", strings.TrimSpace(body.DueDate)); err == nil {
+		due = &parsed
 	}
 
 	var maxPin int
@@ -521,6 +673,11 @@ func (h *DocumentHandler) CreatePin(c *fiber.Ctx) error {
 		XPercent:   body.XPercent,
 		YPercent:   body.YPercent,
 		Comment:    strings.TrimSpace(body.Comment),
+		IssueType:  strings.ToUpper(body.IssueType),
+		Priority:   strings.ToUpper(body.Priority),
+		Discipline: strings.TrimSpace(body.Discipline),
+		AssignedTo: strings.TrimSpace(body.AssignedTo),
+		DueDate:    due,
 		AuthorType: "STAFF",
 		AuthorName: authorName,
 	}
