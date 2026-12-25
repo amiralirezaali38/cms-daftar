@@ -1,0 +1,594 @@
+package handlers
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/daftar-fani/backend/internal/config"
+	"github.com/daftar-fani/backend/internal/middleware"
+	"github.com/daftar-fani/backend/internal/models"
+	"github.com/daftar-fani/backend/internal/storage"
+	"github.com/gofiber/fiber/v2"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+type DocumentHandler struct {
+	db    *gorm.DB
+	cfg   *config.Config
+	store storage.Provider
+}
+
+func NewDocumentHandler(db *gorm.DB, cfg *config.Config, store storage.Provider) *DocumentHandler {
+	return &DocumentHandler{db: db, cfg: cfg, store: store}
+}
+
+func getSettingBool(db *gorm.DB, key string, fallback bool) bool {
+	var s models.Setting
+	if err := db.Where("key = ?", key).First(&s).Error; err == nil {
+		if v, ok := s.Value["value"].(bool); ok {
+			return v
+		}
+	}
+	return fallback
+}
+
+func getSettingInt(db *gorm.DB, key string, fallback int) int {
+	var s models.Setting
+	if err := db.Where("key = ?", key).First(&s).Error; err == nil {
+		switch v := s.Value["value"].(type) {
+		case float64:
+			return int(v)
+		case int:
+			return v
+		}
+	}
+	return fallback
+}
+
+func getAllowedFormats(db *gorm.DB) map[string]bool {
+	allowed := map[string]bool{
+		"DWG": true, "DXF": true, "PDF": true, "JPG": true, "JPEG": true, "PNG": true, "WEBP": true, "ZIP": true, "RVT": true, "MAX": true, "3DS": true,
+	}
+	var s models.Setting
+	if err := db.Where("key = ?", "revisions.allowed_formats").First(&s).Error; err == nil {
+		if list, ok := s.Value["value"].([]any); ok && len(list) > 0 {
+			allowed = make(map[string]bool)
+			for _, item := range list {
+				if str, ok := item.(string); ok {
+					u := strings.ToUpper(strings.TrimSpace(str))
+					allowed[u] = true
+					if u == "JPG" {
+						allowed["JPEG"] = true
+					}
+				}
+			}
+		}
+	}
+	return allowed
+}
+
+func generateSecureToken(bytesLen int) string {
+	b := make([]byte, bytesLen)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func enrichDocumentsOpenPins(db *gorm.DB, docs []models.DrawingDocument) {
+	for i := range docs {
+		docOpen := 0
+		for j := range docs[i].Versions {
+			v := &docs[i].Versions[j]
+			var cnt int64
+			_ = db.Model(&models.DrawingPin{}).
+				Where("version_id = ? AND is_resolved = ?", v.ID, false).
+				Count(&cnt).Error
+			v.OpenPinsCount = int(cnt)
+			docOpen += int(cnt)
+		}
+		docs[i].OpenPinsCount = docOpen
+	}
+}
+
+func (h *DocumentHandler) ListByProject(c *fiber.Ctx) error {
+	projectID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+
+	var docs []models.DrawingDocument
+	err = h.db.
+		Where("project_id = ?", projectID).
+		Preload("Versions", func(db *gorm.DB) *gorm.DB {
+			return db.Order("version_number DESC")
+		}).
+		Order("created_at DESC").
+		Find(&docs).Error
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در دریافت نقشه‌ها و مدارک"})
+	}
+
+	enrichDocumentsOpenPins(h.db, docs)
+	maxFree := getSettingInt(h.db, "revisions.max_free", 3)
+
+	return c.JSON(fiber.Map{
+		"documents":          docs,
+		"max_free_revisions": maxFree,
+	})
+}
+
+func (h *DocumentHandler) CreateDocument(c *fiber.Ctx) error {
+	projectID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+
+	var project models.Project
+	if err := h.db.First(&project, "id = ?", projectID).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "پروژه یافت نشد"})
+	}
+
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فایل نقشه الزامی است (فیلد file)"})
+	}
+	if fileHeader.Size > 25*1024*1024 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "حجم فایل نباید بیش از ۲۵ مگابایت باشد"})
+	}
+
+	ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fileHeader.Filename)), ".")
+	allowed := getAllowedFormats(h.db)
+	if !allowed[ext] {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("فرمت %s در تنظیمات سامانه مجاز نیست", ext),
+		})
+	}
+
+	title := strings.TrimSpace(c.FormValue("title"))
+	if title == "" {
+		title = strings.TrimSuffix(fileHeader.Filename, filepath.Ext(fileHeader.Filename))
+	}
+	category := models.DocumentCategory(strings.ToUpper(strings.TrimSpace(c.FormValue("category", "PLAN"))))
+	visibility := models.DocumentVisibility(strings.ToUpper(strings.TrimSpace(c.FormValue("visibility", "CLIENT"))))
+	label := strings.TrimSpace(c.FormValue("label"))
+	if label == "" {
+		label = "نسخه ۱ - اولیه"
+	}
+
+	var stepID *uuid.UUID
+	if rawStep := strings.TrimSpace(c.FormValue("step_id")); rawStep != "" {
+		if parsed, err := uuid.Parse(rawStep); err == nil {
+			stepID = &parsed
+		}
+	}
+
+	f, err := fileHeader.Open()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در خواندن فایل"})
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در پردازش فایل"})
+	}
+
+	mimeType := fileHeader.Header.Get("Content-Type")
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+
+	res, err := h.store.Upload(c.Context(), fmt.Sprintf("projects/%s", projectID.String()), fileHeader.Filename, mimeType, data)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ذخیره فایل در فضای ابری"})
+	}
+
+	userID := middleware.GetUserUUID(c)
+	doc := models.DrawingDocument{
+		ProjectID:     projectID,
+		StepID:        stepID,
+		Title:         title,
+		Category:      category,
+		Visibility:    visibility,
+		RevisionCount: 0,
+		Status:        models.DocPendingReview,
+		CreatedBy:     userID,
+	}
+
+	var ver models.DrawingVersion
+	err = h.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&doc).Error; err != nil {
+			return err
+		}
+		ver = models.DrawingVersion{
+			DocumentID:    doc.ID,
+			VersionNumber: 1,
+			Label:         label,
+			FileKey:       res.Key,
+			FileName:      fileHeader.Filename,
+			FileExt:       ext,
+			MimeType:      mimeType,
+			FileSize:      fileHeader.Size,
+			Status:        models.VerPending,
+			UploadedBy:    userID,
+		}
+		if err := tx.Create(&ver).Error; err != nil {
+			return err
+		}
+		doc.CurrentVersionID = &ver.ID
+		return tx.Save(&doc).Error
+	})
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ثبت اطلاعات نقشه"})
+	}
+
+	_ = h.db.Create(&models.AuditLog{
+		UserID:     userID,
+		IP:         middleware.GetRealIP(c),
+		Action:     "DOCUMENT_UPLOADED",
+		EntityType: "drawing_document",
+		EntityID:   doc.ID.String(),
+		MetaJSON:   models.JSONB{"project_id": projectID.String(), "title": doc.Title, "ext": ext},
+	}).Error
+
+	doc.Versions = []models.DrawingVersion{ver}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"document": doc})
+}
+
+func (h *DocumentHandler) UploadVersion(c *fiber.Ctx) error {
+	docID, err := uuid.Parse(c.Params("docId"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه سند نامعتبر است"})
+	}
+
+	var doc models.DrawingDocument
+	if err := h.db.First(&doc, "id = ?", docID).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "سند یافت نشد"})
+	}
+
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فایل نسخه جدید ارسال نشده است"})
+	}
+	if fileHeader.Size > 25*1024*1024 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "حجم فایل نباید بیش از ۲۵ مگابایت باشد"})
+	}
+
+	ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fileHeader.Filename)), ".")
+	allowed := getAllowedFormats(h.db)
+	if !allowed[ext] {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("فرمت %s در تنظیمات سامانه مجاز نیست", ext),
+		})
+	}
+
+	f, err := fileHeader.Open()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در خواندن فایل"})
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در پردازش فایل"})
+	}
+
+	mimeType := fileHeader.Header.Get("Content-Type")
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+
+	res, err := h.store.Upload(c.Context(), fmt.Sprintf("projects/%s", doc.ProjectID.String()), fileHeader.Filename, mimeType, data)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ذخیره فایل نسخه جدید"})
+	}
+
+	var maxVer int
+	_ = h.db.Model(&models.DrawingVersion{}).Where("document_id = ?", doc.ID).Select("COALESCE(MAX(version_number), 0)").Scan(&maxVer).Error
+	nextVer := maxVer + 1
+	label := strings.TrimSpace(c.FormValue("label"))
+	if label == "" {
+		label = fmt.Sprintf("نسخه %d - اصلاحیه", nextVer)
+	}
+
+	var ver models.DrawingVersion
+	err = h.db.Transaction(func(tx *gorm.DB) error {
+		ver = models.DrawingVersion{
+			DocumentID:    doc.ID,
+			VersionNumber: nextVer,
+			Label:         label,
+			FileKey:       res.Key,
+			FileName:      fileHeader.Filename,
+			FileExt:       ext,
+			MimeType:      mimeType,
+			FileSize:      fileHeader.Size,
+			Status:        models.VerPending,
+			UploadedBy:    middleware.GetUserUUID(c),
+		}
+		if err := tx.Create(&ver).Error; err != nil {
+			return err
+		}
+		doc.CurrentVersionID = &ver.ID
+		doc.RevisionCount = doc.RevisionCount + 1
+		doc.Status = models.DocPendingReview
+		return tx.Save(&doc).Error
+	})
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ذخیره نسخه جدید"})
+	}
+
+	// Architectural revision coordination alert if active partner assignments exist
+	if doc.Category == models.CatPlan {
+		var activeCount int64
+		_ = h.db.Model(&models.PartnerAssignment{}).
+			Where("project_id = ? AND status IN ?", doc.ProjectID, []models.AssignmentStatus{models.AssignAssigned, models.AssignInProgress, models.AssignSubmitted}).
+			Count(&activeCount).Error
+		if activeCount > 0 {
+			_ = h.db.Create(&models.AuditLog{
+				UserID:     middleware.GetUserUUID(c),
+				IP:         middleware.GetRealIP(c),
+				Action:     "ARCH_REVISION_PARTNER_ALERT",
+				EntityType: "drawing_document",
+				EntityID:   doc.ID.String(),
+				MetaJSON: models.JSONB{
+					"project_id":                 doc.ProjectID.String(),
+					"active_partner_assignments": activeCount,
+					"version_number":             ver.VersionNumber,
+				},
+			}).Error
+		}
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"version": ver, "document": doc})
+}
+
+// ServeFile securely streams a drawing version file after checking staff, lobby, or guest access.
+func (h *DocumentHandler) ServeFile(c *fiber.Ctx) error {
+	versionID, err := uuid.Parse(c.Params("versionId"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه نسخه نامعتبر است"})
+	}
+
+	var ver models.DrawingVersion
+	if err := h.db.First(&ver, "id = ?", versionID).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "فایل یافت نشد"})
+	}
+
+	var doc models.DrawingDocument
+	if err := h.db.First(&doc, "id = ?", ver.DocumentID).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "سند یافت نشد"})
+	}
+
+	// Verify authorization: staff JWT, lobby JWT, valid guest token, or valid partner token
+	authorized := false
+	guestToken := strings.TrimSpace(c.Query("guest_token"))
+	partnerToken := strings.TrimSpace(c.Query("partner_token"))
+
+	if partnerToken != "" {
+		var pa models.PartnerAssignment
+		if err := h.db.Where("access_token = ?", partnerToken).First(&pa).Error; err == nil {
+			if pa.ProjectID == doc.ProjectID && doc.Category == models.CatPlan {
+				authorized = true
+			}
+		}
+	} else if guestToken != "" {
+		var link models.GuestShareLink
+		if err := h.db.Where("token = ? AND is_revoked = ?", guestToken, false).First(&link).Error; err == nil {
+			if link.ExpiresAt == nil || time.Now().Before(*link.ExpiresAt) {
+				if link.ProjectID == doc.ProjectID && doc.Visibility == models.VisContractor {
+					if link.DocumentID == nil || *link.DocumentID == doc.ID {
+						authorized = true
+					}
+				}
+			}
+		}
+	} else {
+		// Check staff cookie or header
+		if staffTok := c.Cookies(h.cfg.CookieName); staffTok != "" {
+			if tok, err := jwt.ParseWithClaims(staffTok, &middleware.Claims{}, func(t *jwt.Token) (any, error) {
+				return []byte(h.cfg.JWTSecret), nil
+			}); err == nil && tok.Valid {
+				authorized = true
+			}
+		}
+		// Check lobby cookie
+		if !authorized {
+			if lobbyTok := c.Cookies(middleware.LobbyCookieName); lobbyTok != "" {
+				claims := &middleware.LobbyClaims{}
+				if tok, err := jwt.ParseWithClaims(lobbyTok, claims, func(t *jwt.Token) (any, error) {
+					return []byte(h.cfg.JWTSecret), nil
+				}); err == nil && tok.Valid && claims.TokenType == "LOBBY" {
+					if claims.ProjectID == doc.ProjectID.String() && doc.Visibility != models.VisInternal {
+						authorized = true
+					}
+				}
+			}
+		}
+	}
+
+	if !authorized {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "عدم دسترسی به این فایل"})
+	}
+
+	data, err := h.store.Read(c.Context(), ver.FileKey)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "فایل در فضای ذخیره‌سازی یافت نشد"})
+	}
+
+	// Draft watermark flag for non-approved previews when enabled in settings
+	if getSettingBool(h.db, "revisions.auto_watermark", true) && ver.Status != models.VerApproved {
+		c.Set("X-Daftar-Watermark", "DRAFT-PREVIEW")
+	}
+
+	c.Set("Content-Type", ver.MimeType)
+	if c.Query("download") == "1" {
+		c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, ver.FileName))
+	} else {
+		c.Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, ver.FileName))
+	}
+	return c.Send(data)
+}
+
+func (h *DocumentHandler) ListPins(c *fiber.Ctx) error {
+	versionID, err := uuid.Parse(c.Params("versionId"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه نسخه نامعتبر است"})
+	}
+	var pins []models.DrawingPin
+	if err := h.db.Where("version_id = ?", versionID).Order("pin_number ASC").Find(&pins).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در دریافت پین‌ها"})
+	}
+	return c.JSON(fiber.Map{"pins": pins})
+}
+
+func (h *DocumentHandler) CreatePin(c *fiber.Ctx) error {
+	versionID, err := uuid.Parse(c.Params("versionId"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه نسخه نامعتبر است"})
+	}
+	var body struct {
+		PageNumber int     `json:"page_number"`
+		XPercent   float64 `json:"x_percent"`
+		YPercent   float64 `json:"y_percent"`
+		Comment    string  `json:"comment"`
+	}
+	if err := c.BodyParser(&body); err != nil || strings.TrimSpace(body.Comment) == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "متن کامنت پین الزامی است"})
+	}
+	if body.PageNumber <= 0 {
+		body.PageNumber = 1
+	}
+
+	var maxPin int
+	_ = h.db.Model(&models.DrawingPin{}).Where("version_id = ?", versionID).Select("COALESCE(MAX(pin_number), 0)").Scan(&maxPin).Error
+
+	authorName, _ := c.Locals(middleware.UsernameContextKey).(string)
+	if authorName == "" {
+		authorName = "دفتر فنی"
+	}
+
+	pin := models.DrawingPin{
+		VersionID:  versionID,
+		PinNumber:  maxPin + 1,
+		PageNumber: body.PageNumber,
+		XPercent:   body.XPercent,
+		YPercent:   body.YPercent,
+		Comment:    strings.TrimSpace(body.Comment),
+		AuthorType: "STAFF",
+		AuthorName: authorName,
+	}
+	if err := h.db.Create(&pin).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ثبت پین"})
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"pin": pin})
+}
+
+func (h *DocumentHandler) ResolvePin(c *fiber.Ctx) error {
+	pinID, err := uuid.Parse(c.Params("pinId"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پین نامعتبر است"})
+	}
+	if err := h.db.Model(&models.DrawingPin{}).Where("id = ?", pinID).Update("is_resolved", true).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در بستن پین"})
+	}
+	return c.JSON(fiber.Map{"message": "پین با موفقیت بسته شد"})
+}
+
+func (h *DocumentHandler) ListShareLinks(c *fiber.Ctx) error {
+	projectID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+	var links []models.GuestShareLink
+	if err := h.db.Where("project_id = ?", projectID).Order("created_at DESC").Find(&links).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در دریافت لینک‌ها"})
+	}
+	return c.JSON(fiber.Map{"links": links})
+}
+
+func (h *DocumentHandler) CreateShareLink(c *fiber.Ctx) error {
+	projectID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+
+	var body struct {
+		DocumentID  string `json:"document_id"`
+		Label       string `json:"label"`
+		ExpireHours int    `json:"expire_hours"` // 0 = no expiration
+	}
+	_ = c.BodyParser(&body)
+
+	var docID *uuid.UUID
+	if strings.TrimSpace(body.DocumentID) != "" {
+		if parsed, err := uuid.Parse(body.DocumentID); err == nil {
+			docID = &parsed
+		}
+	}
+
+	var expiresAt *time.Time
+	if body.ExpireHours > 0 {
+		t := time.Now().Add(time.Duration(body.ExpireHours) * time.Hour)
+		expiresAt = &t
+	} else if body.ExpireHours == -1 {
+		// Use default from settings
+		defH := getSettingInt(h.db, "revisions.guest_link_expire_hours", 72)
+		t := time.Now().Add(time.Duration(defH) * time.Hour)
+		expiresAt = &t
+	}
+
+	link := models.GuestShareLink{
+		ProjectID:  projectID,
+		DocumentID: docID,
+		Token:      generateSecureToken(18),
+		Label:      strings.TrimSpace(body.Label),
+		ExpiresAt:  expiresAt,
+		CreatedBy:  middleware.GetUserUUID(c),
+	}
+	if link.Label == "" {
+		link.Label = "لینک اشتراک پیمانکار"
+	}
+
+	if err := h.db.Create(&link).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ساخت لینک مهمان"})
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"link": link})
+}
+
+func (h *DocumentHandler) RevokeShareLink(c *fiber.Ctx) error {
+	linkID, err := uuid.Parse(c.Params("linkId"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه لینک نامعتبر است"})
+	}
+	if err := h.db.Model(&models.GuestShareLink{}).Where("id = ?", linkID).Update("is_revoked", true).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ابطال لینک"})
+	}
+	return c.JSON(fiber.Map{"message": "لینک مهمان ابطال شد"})
+}
+
+func (h *DocumentHandler) GetQRCodeData(c *fiber.Ctx) error {
+	projectID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+	var project models.Project
+	if err := h.db.First(&project, "id = ?", projectID).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "پروژه یافت نشد"})
+	}
+
+	origin := "http://localhost:3000"
+	if len(h.cfg.CORSOrigins) > 0 && h.cfg.CORSOrigins[0] != "" {
+		origin = strings.TrimRight(h.cfg.CORSOrigins[0], "/")
+	}
+	lobbyURL := fmt.Sprintf("%s/lobby/%s", origin, project.AccessToken)
+	return c.JSON(fiber.Map{
+		"access_token": project.AccessToken,
+		"lobby_url":    lobbyURL,
+		"project_code": project.Code,
+		"project_name": project.Title,
+	})
+}

@@ -1,0 +1,615 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useParams, useSearchParams } from "next/navigation";
+import {
+  ArrowRight,
+  BookmarkPlus,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  FileDown,
+  Loader2,
+  Plus,
+  QrCode,
+  Star,
+  Upload,
+} from "lucide-react";
+import {
+  api,
+  type OwnerRole,
+  type Project,
+  type ProjectStep,
+  type StepStatus,
+} from "@/lib/api";
+import {
+  BALL_IN_COURT_META,
+  PROJECT_STATUS_META,
+  STEP_STATUS_META,
+} from "@/lib/phase2";
+import ProjectDocumentsTab from "@/components/ProjectDocumentsTab";
+import ProjectShareTab from "@/components/ProjectShareTab";
+import ProjectInspectionsTab from "@/components/ProjectInspectionsTab";
+import ProjectPartnersTab from "@/components/ProjectPartnersTab";
+import VoiceNoteRecorder from "@/components/VoiceNoteRecorder";
+
+export default function ProjectDetailPage() {
+  const params = useParams<{ id: string }>();
+  const searchParams = useSearchParams();
+  const projectId = params.id;
+  const tabParam = searchParams.get("tab") as
+    | "timeline"
+    | "documents"
+    | "inspections"
+    | "partners"
+    | "share"
+    | null;
+
+  const [activeTab, setActiveTab] = useState<"timeline" | "documents" | "inspections" | "partners" | "share">(
+    tabParam || "timeline"
+  );
+
+  useEffect(() => {
+    if (tabParam && ["timeline", "documents", "inspections", "partners", "share"].includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [tabParam]);
+  const [project, setProject] = useState<Project | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [copiedLobby, setCopiedLobby] = useState(false);
+
+  // Add step form
+  const [showAddStep, setShowAddStep] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newWeight, setNewWeight] = useState("10");
+  const [newDays, setNewDays] = useState("5");
+  const [newRole, setNewRole] = useState<OwnerRole>("OFFICE");
+
+  const loadProject = useCallback(async () => {
+    try {
+      const res = await api.getProject(projectId);
+      setProject(res.project);
+      setLoading(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در دریافت پروژه");
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    loadProject();
+  }, [loadProject]);
+
+  const handleStepUpdate = async (
+    step: ProjectStep,
+    updates: {
+      status?: StepStatus;
+      ball_in_court?: OwnerRole;
+      note?: string;
+      internal_note?: string;
+    }
+  ) => {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.updateProjectStep(projectId, step.id, updates);
+      setProject(res.project);
+      setNotice(`مرحله «${step.title}» بروزرسانی شد.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در بروزرسانی مرحله");
+    }
+  };
+
+  const handleTogglePriority = async () => {
+    if (!project) return;
+    const next = project.priority === "VIP" ? "NORMAL" : "VIP";
+    try {
+      await api.updateProjectPriority(project.id, next);
+      await loadProject();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در تغییر اولویت");
+    }
+  };
+
+  const handleSaveAsTemplate = async () => {
+    if (!project) return;
+    const name = window.prompt("نام قالب جدید را وارد کنید:", `قالب ${project.title}`);
+    if (!name) return;
+    try {
+      await api.saveProjectAsTemplate(project.id, name);
+      setNotice(`قالب «${name}» با موفقیت در قالب‌ساز ذخیره شد.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در ذخیره قالب");
+    }
+  };
+
+  const handleAddStep = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    try {
+      const res = await api.addProjectStep(projectId, {
+        title: newTitle.trim(),
+        weight_percent: Number(newWeight) || 0,
+        estimated_days: Number(newDays) || 3,
+        ball_in_court: newRole,
+      });
+      setProject(res.project);
+      setNewTitle("");
+      setShowAddStep(false);
+      setNotice("مرحله جدید اضافه شد.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در افزودن مرحله");
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-20 text-slate-600 gap-2 text-sm">
+        <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
+        <span>در حال بارگذاری پرونده...</span>
+      </div>
+    );
+  }
+
+  if (!project) {
+    return (
+      <div className="p-6 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm">
+        {error || "پروژه یافت نشد."}
+      </div>
+    );
+  }
+
+  const ball = BALL_IN_COURT_META[project.ball_in_court] || BALL_IN_COURT_META.OFFICE;
+  const statusMeta = PROJECT_STATUS_META[project.status] || PROJECT_STATUS_META.ACTIVE;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link
+          href="/admin/projects"
+          className="inline-flex items-center gap-1.5 text-sm text-slate-600 hover:text-slate-900"
+        >
+          <ArrowRight className="w-4 h-4" />
+          <span>بازگشت به صف پروژه‌ها</span>
+        </Link>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleTogglePriority}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
+              project.priority === "VIP"
+                ? "bg-amber-100 text-amber-800 border-amber-300"
+                : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+            }`}
+          >
+            <Star
+              className={`w-4 h-4 ${
+                project.priority === "VIP" ? "fill-amber-500 text-amber-600" : ""
+              }`}
+            />
+            <span>{project.priority === "VIP" ? "VIP فعال" : "ارتقا به VIP"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveAsTemplate}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+          >
+            <BookmarkPlus className="w-4 h-4 text-emerald-600" />
+            <span>ذخیره به‌عنوان قالب جدید</span>
+          </button>
+
+          <a
+            href={api.getProjectReportPdfUrl(project.id)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+          >
+            <FileDown className="w-4 h-4" />
+            <span>دانلود شناسنامه PDF</span>
+          </a>
+        </div>
+      </div>
+
+      {notice && (
+        <div className="flex items-center gap-2 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+          {error}
+        </div>
+      )}
+
+      {/* Header Summary Card */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
+        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">
+                {project.code}
+              </span>
+              {project.queue_rank ? (
+                <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-900 text-white">
+                  جایگاه در صف FIFO: #{project.queue_rank}
+                </span>
+              ) : null}
+              <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${ball.badgeClass}`}>
+                توپ در زمین: {ball.label}
+              </span>
+              <span className={`text-xs font-medium px-2.5 py-1 rounded-full border ${statusMeta.badgeClass}`}>
+                {statusMeta.label}
+              </span>
+            </div>
+            <h2 className="text-xl font-bold text-slate-900">{project.title}</h2>
+            <p className="text-sm text-slate-600">
+              کارفرما: <strong>{project.client_name}</strong>
+              {project.client_phone ? ` • ${project.client_phone}` : ""} • {project.usage_type} •{" "}
+              {project.area_sqm} متر • {project.floors} طبقه
+            </p>
+          </div>
+
+          <div className="w-full md:w-56 space-y-2 shrink-0">
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-slate-600">پیشرفت کل</span>
+              <span className="font-extrabold text-emerald-700">{project.progress_percent}%</span>
+            </div>
+            <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 rounded-full transition-all duration-300"
+                style={{ width: `${project.progress_percent}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Direct Client Lobby Link + QR Code right inside Project Detail */}
+        {(() => {
+          const origin =
+            typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
+          const lobbyUrl = `${origin}/lobby/${project.access_token}`;
+          return (
+            <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-emerald-50/50 border border-emerald-200/70 rounded-2xl p-4">
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="bg-white p-1.5 rounded-xl border border-emerald-200 shadow-sm shrink-0">
+                  <img
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=96x96&data=${encodeURIComponent(
+                      lobbyUrl
+                    )}`}
+                    alt={`QR Code لابی ${project.code}`}
+                    width={84}
+                    height={84}
+                    className="rounded-lg block"
+                  />
+                </div>
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center gap-1.5 text-sm font-bold text-emerald-900">
+                    <QrCode className="w-4 h-4 text-emerald-600" />
+                    <span>لینک اختصاصی و QR Code لابی کارفرما</span>
+                  </div>
+                  <p className="text-xs font-mono text-slate-600 truncate" dir="ltr">
+                    {lobbyUrl}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(lobbyUrl).catch(() => {});
+                        setCopiedLobby(true);
+                        setTimeout(() => setCopiedLobby(false), 1800);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 cursor-pointer"
+                    >
+                      {copiedLobby ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedLobby ? "کپی شد!" : "کپی لینک لابی"}</span>
+                    </button>
+                    <a
+                      href={lobbyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-800 text-xs font-semibold hover:bg-emerald-50"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>باز کردن لابی کارفرما</span>
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+      </section>
+
+      {/* Tabs Navigation */}
+      <nav className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto pb-2">
+        {(
+          [
+            { id: "timeline", label: "مراحل و تایم‌لاین" },
+            { id: "documents", label: "نقشه‌ها و مدارک" },
+            { id: "inspections", label: "بازدید کارگاه" },
+            { id: "partners", label: "ارجاع به همکاران" },
+            { id: "share", label: "لینک مهمان و QR" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition cursor-pointer ${
+              activeTab === tab.id
+                ? "bg-emerald-600 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      {/* Active Tab Content */}
+      {activeTab === "documents" && (
+        <ProjectDocumentsTab
+          projectId={projectId}
+          steps={(project.steps || []).map((s) => ({ id: s.id, title: s.title }))}
+          permitApproved={Boolean(
+            (project.steps || []).some(
+              (st) => st.title.includes("صدور پروانه") && st.status === "COMPLETED"
+            )
+          )}
+        />
+      )}
+      {activeTab === "inspections" && (
+        <div className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+            <VoiceNoteRecorder projectId={projectId} />
+          </div>
+          <ProjectInspectionsTab projectId={projectId} onStatusChanged={loadProject} />
+        </div>
+      )}
+      {activeTab === "partners" && (
+        <ProjectPartnersTab projectId={projectId} onStatusChanged={loadProject} />
+      )}
+      {activeTab === "share" && <ProjectShareTab projectId={projectId} />}
+
+      {activeTab === "timeline" && (
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-bold text-slate-900">تایم‌لاین و مراحل پروژه</h3>
+          <button
+            type="button"
+            onClick={() => setShowAddStep((s) => !s)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>افزودن مرحله دلخواه</span>
+          </button>
+        </div>
+
+        {showAddStep && (
+          <form
+            onSubmit={handleAddStep}
+            className="bg-emerald-50/50 border border-emerald-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
+          >
+            <div className="sm:col-span-2 space-y-1">
+              <label className="text-xs font-medium text-slate-700">عنوان مرحله</label>
+              <input
+                required
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder="مثال: بازدید کارشناسی تکمیلی"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">وزن (%)</label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={newWeight}
+                onChange={(e) => setNewWeight(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">مسئول</label>
+              <select
+                value={newRole}
+                onChange={(e) => setNewRole(e.target.value as OwnerRole)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="OFFICE">دفتر فنی</option>
+                <option value="CLIENT">کارفرما</option>
+                <option value="ORG">سازمان</option>
+                <option value="PARTNER">همکار</option>
+              </select>
+            </div>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 cursor-pointer"
+            >
+              افزودن
+            </button>
+          </form>
+        )}
+
+        <div className="space-y-3">
+          {(project.steps || []).map((step, idx) => (
+            <StepCard
+              key={step.id}
+              index={idx + 1}
+              step={step}
+              projectId={projectId}
+              onUpdate={handleStepUpdate}
+              onUploaded={(msg) => {
+                setNotice(msg);
+                loadProject();
+              }}
+            />
+          ))}
+        </div>
+      </section>
+      )}
+    </div>
+  );
+}
+
+function StepCard({
+  index,
+  step,
+  projectId,
+  onUpdate,
+  onUploaded,
+}: {
+  index: number;
+  step: ProjectStep;
+  projectId: string;
+  onUpdate: (
+    step: ProjectStep,
+    updates: {
+      status?: StepStatus;
+      ball_in_court?: OwnerRole;
+      note?: string;
+      internal_note?: string;
+    }
+  ) => void;
+  onUploaded: (msg: string) => void;
+}) {
+  const [note, setNote] = useState(step.note || "");
+  const [internalNote, setInternalNote] = useState(step.internal_note || "");
+  const [openNotes, setOpenNotes] = useState(false);
+  const [inlineUploading, setInlineUploading] = useState(false);
+
+  const handleInlineUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setInlineUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("title", `${step.title} — ${file.name}`);
+      fd.append("category", step.title.includes("سازه") ? "STRUCTURAL" : step.title.includes("مکانیک") ? "MECHANICAL" : step.title.includes("برق") ? "ELECTRICAL" : step.title.includes("پروانه") ? "PERMIT" : "PLAN");
+      fd.append("visibility", "CLIENT");
+      fd.append("step_id", step.id);
+      await api.uploadDocument(projectId, fd);
+      onUploaded(`فایل «${file.name}» مستقیم برای مرحله «${step.title}» آپلود شد.`);
+    } finally {
+      setInlineUploading(false);
+    }
+  };
+
+  const st = STEP_STATUS_META[step.status] || STEP_STATUS_META.PENDING;
+  const role = BALL_IN_COURT_META[step.ball_in_court] || BALL_IN_COURT_META.OFFICE;
+
+  return (
+    <div className={`border rounded-2xl p-5 shadow-sm space-y-3 transition ${st.cardClass}`}>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${st.dotClass}`}>
+              {index}
+            </span>
+            <h4 className={`font-bold text-slate-900 text-sm ${step.status === "SKIPPED" ? "line-through text-slate-500" : ""}`}>
+              {step.title}
+            </h4>
+            <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg">
+              وزن: {step.weight_percent}%
+            </span>
+            <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${st.colorClass}`}>
+              {st.label}
+            </span>
+            <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${role.badgeClass}`}>
+              {role.label}
+            </span>
+          </div>
+          {step.description && <p className="text-xs text-slate-500">{step.description}</p>}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={step.status}
+            onChange={(e) => onUpdate(step, { status: e.target.value as StepStatus })}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium"
+            aria-label="وضعیت مرحله"
+          >
+            <option value="PENDING">در انتظار شروع</option>
+            <option value="IN_PROGRESS">در حال انجام</option>
+            <option value="WAITING_CLIENT">منتظر کارفرما</option>
+            <option value="WAITING_ORG">منتظر سازمان</option>
+            <option value="WAITING_PARTNER">منتظر همکار</option>
+            <option value="COMPLETED">تکمیل‌شده</option>
+            <option value="SKIPPED">رد شده (Skip)</option>
+          </select>
+
+          <select
+            value={step.ball_in_court}
+            onChange={(e) => onUpdate(step, { ball_in_court: e.target.value as OwnerRole })}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+            aria-label="مسئول مرحله"
+          >
+            <option value="OFFICE">دفتر فنی</option>
+            <option value="CLIENT">کارفرما</option>
+            <option value="ORG">سازمان</option>
+            <option value="PARTNER">همکار</option>
+          </select>
+
+          <label className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 cursor-pointer">
+            {inlineUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+            <span>آپلود نقشه</span>
+            <input
+              type="file"
+              className="sr-only"
+              onChange={(e) => handleInlineUpload(e.target.files?.[0])}
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={() => setOpenNotes((o) => !o)}
+            className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 cursor-pointer"
+          >
+            {openNotes ? "بستن یادداشت" : "یادداشت‌ها"}
+          </button>
+        </div>
+      </div>
+
+      {openNotes && (
+        <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-slate-700">یادداشت مرحله (قابل نمایش در لابی)</label>
+            <textarea
+              rows={2}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-amber-800">یادداشت محرمانه داخلی دفتر</label>
+            <textarea
+              rows={2}
+              value={internalNote}
+              onChange={(e) => setInternalNote(e.target.value)}
+              className="w-full rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2 text-xs"
+            />
+          </div>
+          <div className="sm:col-span-2 flex justify-end">
+            <button
+              type="button"
+              onClick={() => onUpdate(step, { note, internal_note: internalNote })}
+              className="px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+            >
+              ذخیره یادداشت‌ها
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

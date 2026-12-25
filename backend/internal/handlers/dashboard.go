@@ -1,0 +1,161 @@
+package handlers
+
+import (
+	"github.com/daftar-fani/backend/internal/models"
+	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
+)
+
+type DashboardHandler struct {
+	db *gorm.DB
+}
+
+func NewDashboardHandler(db *gorm.DB) *DashboardHandler {
+	return &DashboardHandler{db: db}
+}
+
+func (h *DashboardHandler) Stats(c *fiber.Ctx) error {
+	var all []models.Project
+	if err := h.db.Find(&all).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در دریافت آمار داشبورد"})
+	}
+
+	activeCount := 0
+	waitingClientCount := 0
+	waitingOrgCount := 0
+	waitingPartnerCount := 0
+	vipCount := 0
+
+	for _, p := range all {
+		if p.Priority == models.PriorityVIP && p.Status != models.ProjectStatusCompleted && p.Status != models.ProjectStatusArchived {
+			vipCount++
+		}
+		switch p.Status {
+		case models.ProjectStatusActive:
+			activeCount++
+		case models.ProjectStatusWaitingClient:
+			waitingClientCount++
+		case models.ProjectStatusWaitingOrg:
+			waitingOrgCount++
+		case models.ProjectStatusWaitingPartner:
+			waitingPartnerCount++
+		}
+	}
+
+	queueMode := "FIFO"
+	var s models.Setting
+	if err := h.db.Where("key = ?", "workflow.queue_mode").First(&s).Error; err == nil {
+		if v, ok := s.Value["value"].(string); ok && v != "" {
+			queueMode = v
+		}
+	}
+
+	sortProjectsByQueueMode(all, queueMode)
+
+	topQueue := make([]models.Project, 0, 5)
+	for _, p := range all {
+		if p.Status != models.ProjectStatusCompleted && p.Status != models.ProjectStatusArchived {
+			topQueue = append(topQueue, p)
+			if len(topQueue) == 5 {
+				break
+			}
+		}
+	}
+
+	return c.JSON(fiber.Map{
+		"total_projects":  len(all),
+		"active":          activeCount,
+		"waiting_client":  waitingClientCount,
+		"waiting_org":     waitingOrgCount,
+		"waiting_partner": waitingPartnerCount,
+		"vip":             vipCount,
+		"queue_mode":      queueMode,
+		"top_queue":       topQueue,
+	})
+}
+
+type NotificationItem struct {
+	ID         string `json:"id"`
+	Type       string `json:"type"` // PARTNER_SUBMITTED | CLIENT_APPROVED | CLIENT_REVISION | DRAFT_PENDING
+	Title      string `json:"title"`
+	Message    string `json:"message"`
+	ProjectID  string `json:"project_id"`
+	Href       string `json:"href"`
+	CreatedAt  string `json:"created_at"`
+}
+
+func (h *DashboardHandler) Notifications(c *fiber.Ctx) error {
+	items := make([]NotificationItem, 0)
+
+	// 1. Partner assignments submitted and awaiting architect review
+	var submitted []models.PartnerAssignment
+	_ = h.db.
+		Where("status = ?", models.AssignSubmitted).
+		Preload("Partner").
+		Preload("Project").
+		Order("submitted_at DESC, created_at DESC").
+		Limit(10).
+		Find(&submitted).Error
+	for _, a := range submitted {
+		pName := "مهندس همکار"
+		pSpec := "مهندسی"
+		if a.Partner != nil {
+			if a.Partner.Name != "" {
+				pName = a.Partner.Name
+			}
+			pSpec = partnerSpecialtyLabelFA(a.Partner.Specialty)
+		}
+		prjTitle := ""
+		if a.Project != nil {
+			prjTitle = a.Project.Code + " — " + a.Project.Title
+		}
+		items = append(items, NotificationItem{
+			ID:        "pa-" + a.ID.String(),
+			Type:      "PARTNER_SUBMITTED",
+			Title:     "تحویل نقشه " + pSpec + " توسط " + pName,
+			Message:   pName + " فایل «" + a.OutputFileName + "» را برای پروژه " + prjTitle + " تحویل داده است. برای بررسی و تایید کلیک کنید.",
+			ProjectID: a.ProjectID.String(),
+			Href:      "/admin/projects/" + a.ProjectID.String() + "?tab=partners",
+			CreatedAt: a.CreatedAt.Format("2006-01-02 15:04"),
+		})
+	}
+
+	// 2. Recent client document reviews (approved / revision requested)
+	var logs []models.AuditLog
+	_ = h.db.
+		Where("action IN ?", []string{"CLIENT_DOCUMENT_APPROVED", "CLIENT_DOCUMENT_REVISION_REQUESTED"}).
+		Order("created_at DESC").
+		Limit(10).
+		Find(&logs).Error
+	for _, l := range logs {
+		prjID, _ := l.MetaJSON["project_id"].(string)
+		reason, _ := l.MetaJSON["reason"].(string)
+		if l.Action == "CLIENT_DOCUMENT_APPROVED" {
+			items = append(items, NotificationItem{
+				ID:        "log-" + l.ID.String(),
+				Type:      "CLIENT_APPROVED",
+				Title:     "تایید خودکار نقشه توسط کارفرما",
+				Message:   "کارفرما نقشه را در لابی تایید نهایی کرد و مرحله به صورت خودکار تکمیل شد.",
+				ProjectID: prjID,
+				Href:      "/admin/projects/" + prjID + "?tab=documents",
+				CreatedAt: l.CreatedAt.Format("2006-01-02 15:04"),
+			})
+		} else {
+			msg := "کارفرما درخواست اصلاحیه نقشه ثبت کرد."
+			if reason != "" {
+				msg += " دلیل: " + reason
+			}
+			items = append(items, NotificationItem{
+				ID:        "log-" + l.ID.String(),
+				Type:      "CLIENT_REVISION",
+				Title:     "درخواست اصلاحیه کارفرما",
+				Message:   msg,
+				ProjectID: prjID,
+				Href:      "/admin/projects/" + prjID + "?tab=documents",
+				CreatedAt: l.CreatedAt.Format("2006-01-02 15:04"),
+			})
+		}
+	}
+
+	return c.JSON(fiber.Map{"notifications": items})
+}

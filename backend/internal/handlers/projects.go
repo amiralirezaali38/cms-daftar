@@ -1,0 +1,663 @@
+package handlers
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/daftar-fani/backend/internal/middleware"
+	"github.com/daftar-fani/backend/internal/models"
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+type ProjectHandler struct {
+	db *gorm.DB
+}
+
+func NewProjectHandler(db *gorm.DB) *ProjectHandler {
+	return &ProjectHandler{db: db}
+}
+
+func (h *ProjectHandler) getQueueMode() string {
+	var s models.Setting
+	if err := h.db.Where("key = ?", "workflow.queue_mode").First(&s).Error; err == nil {
+		if v, ok := s.Value["value"].(string); ok && v != "" {
+			return strings.ToUpper(v)
+		}
+	}
+	return "FIFO"
+}
+
+func sortProjectsByQueueMode(projects []models.Project, mode string) {
+	isWaiting := func(st models.ProjectStatus) bool {
+		return st == models.ProjectStatusWaitingClient ||
+			st == models.ProjectStatusWaitingOrg ||
+			st == models.ProjectStatusWaitingPartner
+	}
+	isClosed := func(st models.ProjectStatus) bool {
+		return st == models.ProjectStatusCompleted || st == models.ProjectStatusArchived
+	}
+
+	sort.SliceStable(projects, func(i, j int) bool {
+		pi, pj := projects[i], projects[j]
+
+		// Closed items always go to bottom
+		ci, cj := isClosed(pi.Status), isClosed(pj.Status)
+		if ci != cj {
+			return !ci
+		}
+
+		// In FIFO mode, waiting cases yield active queue slots
+		if mode == "FIFO" {
+			wi, wj := isWaiting(pi.Status), isWaiting(pj.Status)
+			if wi != wj {
+				return !wi
+			}
+		}
+
+		// VIP always comes before NORMAL within active queue
+		if pi.Priority != pj.Priority {
+			return pi.Priority == models.PriorityVIP
+		}
+
+		switch mode {
+		case "MANUAL":
+			if pi.ManualOrder != pj.ManualOrder {
+				return pi.ManualOrder < pj.ManualOrder
+			}
+			return pi.CreatedAt.Before(pj.CreatedAt)
+		case "DEADLINE":
+			if pi.DueDate != nil && pj.DueDate != nil {
+				return pi.DueDate.Before(*pj.DueDate)
+			}
+			if pi.DueDate != nil {
+				return true
+			}
+			if pj.DueDate != nil {
+				return false
+			}
+			return pi.CreatedAt.Before(pj.CreatedAt)
+		default: // FIFO: older first
+			return pi.CreatedAt.Before(pj.CreatedAt)
+		}
+	})
+
+	rank := 1
+	for i := range projects {
+		if projects[i].Status == models.ProjectStatusActive {
+			projects[i].QueueRank = rank
+			rank++
+		}
+	}
+}
+
+func recalculateProject(tx *gorm.DB, projectID uuid.UUID) error {
+	var project models.Project
+	if err := tx.First(&project, "id = ?", projectID).Error; err != nil {
+		return err
+	}
+
+	var steps []models.ProjectStep
+	if err := tx.Where("project_id = ?", projectID).Order("order_index ASC, created_at ASC").Find(&steps).Error; err != nil {
+		return err
+	}
+
+	if len(steps) == 0 {
+		return nil
+	}
+
+	totalWeight := 0
+	doneWeight := 0
+	allDone := true
+	var currentStep *models.ProjectStep
+
+	for i := range steps {
+		s := &steps[i]
+		totalWeight += s.WeightPercent
+		if s.Status == models.StepStatusCompleted || s.Status == models.StepStatusSkipped {
+			doneWeight += s.WeightPercent
+		} else {
+			allDone = false
+			if currentStep == nil {
+				currentStep = s
+			}
+		}
+	}
+
+	progress := 0
+	if totalWeight > 0 {
+		progress = (doneWeight * 100) / totalWeight
+		if progress > 100 {
+			progress = 100
+		}
+	} else if allDone {
+		progress = 100
+	}
+
+	project.ProgressPercent = progress
+
+	if project.Status != models.ProjectStatusArchived && project.Status != models.ProjectStatusOnHold {
+		if allDone {
+			project.Status = models.ProjectStatusCompleted
+			project.BallInCourt = models.OwnerOffice
+		} else if currentStep != nil {
+			project.BallInCourt = currentStep.BallInCourt
+			switch currentStep.Status {
+			case models.StepStatusWaitingClient:
+				project.Status = models.ProjectStatusWaitingClient
+				project.BallInCourt = models.OwnerClient
+			case models.StepStatusWaitingOrg:
+				project.Status = models.ProjectStatusWaitingOrg
+				project.BallInCourt = models.OwnerOrg
+			case models.StepStatusWaitingPartner:
+				project.Status = models.ProjectStatusWaitingPartner
+				project.BallInCourt = models.OwnerPartner
+			default:
+				switch currentStep.BallInCourt {
+				case models.OwnerClient:
+					project.Status = models.ProjectStatusWaitingClient
+				case models.OwnerOrg:
+					project.Status = models.ProjectStatusWaitingOrg
+				case models.OwnerPartner:
+					project.Status = models.ProjectStatusWaitingPartner
+				default:
+					project.Status = models.ProjectStatusActive
+				}
+			}
+		}
+	}
+
+	return tx.Save(&project).Error
+}
+
+func generateAccessToken() string {
+	b := make([]byte, 24)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (h *ProjectHandler) generateProjectCode() string {
+	var count int64
+	_ = h.db.Model(&models.Project{}).Count(&count).Error
+	year := time.Now().Year() - 621 // approximate Solar Hijri year
+	return fmt.Sprintf("PRJ-%d-%03d", year, count+1)
+}
+
+func (h *ProjectHandler) List(c *fiber.Ctx) error {
+	statusFilter := strings.ToUpper(strings.TrimSpace(c.Query("status")))
+	priorityFilter := strings.ToUpper(strings.TrimSpace(c.Query("priority")))
+	ballFilter := strings.ToUpper(strings.TrimSpace(c.Query("ball_in_court")))
+	q := strings.TrimSpace(c.Query("q"))
+	mode := strings.ToUpper(strings.TrimSpace(c.Query("mode")))
+	if mode == "" {
+		mode = h.getQueueMode()
+	}
+
+	query := h.db.Model(&models.Project{})
+	if statusFilter != "" && statusFilter != "ALL" {
+		query = query.Where("status = ?", statusFilter)
+	}
+	if priorityFilter != "" && priorityFilter != "ALL" {
+		query = query.Where("priority = ?", priorityFilter)
+	}
+	if ballFilter != "" && ballFilter != "ALL" {
+		query = query.Where("ball_in_court = ?", ballFilter)
+	}
+	if q != "" {
+		like := "%" + q + "%"
+		query = query.Where(
+			"title ILIKE ? OR code ILIKE ? OR client_name ILIKE ? OR client_national_id ILIKE ? OR client_phone ILIKE ?",
+			like, like, like, like, like,
+		)
+	}
+
+	var projects []models.Project
+	if err := query.Find(&projects).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در دریافت لیست پروژه‌ها"})
+	}
+
+	sortProjectsByQueueMode(projects, mode)
+
+	return c.JSON(fiber.Map{
+		"projects":   projects,
+		"queue_mode": mode,
+	})
+}
+
+type CreateProjectRequest struct {
+	Title            string                 `json:"title"`
+	ClientName       string                 `json:"client_name"`
+	ClientNationalID string                 `json:"client_national_id"`
+	ClientPhone      string                 `json:"client_phone"`
+	Address          string                 `json:"address"`
+	AreaSqm          float64                `json:"area_sqm"`
+	Floors           int                    `json:"floors"`
+	UsageType        string                 `json:"usage_type"`
+	TemplateID       string                 `json:"template_id"`
+	Priority         models.ProjectPriority `json:"priority"`
+	DueDate          string                 `json:"due_date"` // YYYY-MM-DD
+}
+
+func (h *ProjectHandler) Create(c *fiber.Ctx) error {
+	var req CreateProjectRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فرمت اطلاعات نامعتبر است"})
+	}
+
+	req.Title = strings.TrimSpace(req.Title)
+	req.ClientName = strings.TrimSpace(req.ClientName)
+	if req.Title == "" || req.ClientName == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "عنوان پروژه و نام کارفرما الزامی است"})
+	}
+
+	if req.Priority != models.PriorityVIP {
+		req.Priority = models.PriorityNormal
+	}
+	if req.Floors <= 0 {
+		req.Floors = 1
+	}
+	if strings.TrimSpace(req.UsageType) == "" {
+		req.UsageType = "مسکونی"
+	}
+
+	var tplID *uuid.UUID
+	var tplSteps []models.WorkflowTemplateStep
+	totalEstimatedDays := 0
+	if strings.TrimSpace(req.TemplateID) != "" {
+		parsed, err := uuid.Parse(req.TemplateID)
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه قالب نامعتبر است"})
+		}
+		var tpl models.WorkflowTemplate
+		if err := h.db.Preload("Steps", func(db *gorm.DB) *gorm.DB {
+			return db.Order("order_index ASC, created_at ASC")
+		}).First(&tpl, "id = ?", parsed).Error; err != nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "قالب انتخاب‌شده یافت نشد"})
+		}
+		tplID = &tpl.ID
+		tplSteps = tpl.Steps
+		for _, s := range tplSteps {
+			if !s.IsParallel {
+				totalEstimatedDays += s.EstimatedDays
+			}
+		}
+	}
+
+	var dueDate *time.Time
+	if strings.TrimSpace(req.DueDate) != "" {
+		if parsed, err := time.Parse("2006-01-02", req.DueDate); err == nil {
+			dueDate = &parsed
+		}
+	} else if totalEstimatedDays > 0 {
+		est := time.Now().AddDate(0, 0, totalEstimatedDays)
+		dueDate = &est
+	}
+
+	var maxOrder int
+	_ = h.db.Model(&models.Project{}).Select("COALESCE(MAX(manual_order), 0)").Scan(&maxOrder).Error
+
+	project := models.Project{
+		Code:             h.generateProjectCode(),
+		Title:            req.Title,
+		ClientName:       req.ClientName,
+		ClientNationalID: strings.TrimSpace(req.ClientNationalID),
+		ClientPhone:      strings.TrimSpace(req.ClientPhone),
+		Address:          strings.TrimSpace(req.Address),
+		AreaSqm:          req.AreaSqm,
+		Floors:           req.Floors,
+		UsageType:        req.UsageType,
+		TemplateID:       tplID,
+		Status:           models.ProjectStatusActive,
+		Priority:         req.Priority,
+		ManualOrder:      maxOrder + 1,
+		ProgressPercent:  0,
+		BallInCourt:      models.OwnerOffice,
+		DueDate:          dueDate,
+		AccessToken:      generateAccessToken(),
+	}
+
+	err := h.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&project).Error; err != nil {
+			return err
+		}
+
+		if len(tplSteps) > 0 {
+			steps := make([]models.ProjectStep, 0, len(tplSteps))
+			cursor := time.Now()
+			for i, ts := range tplSteps {
+				stepStatus := models.StepStatusPending
+				if i == 0 {
+					stepStatus = models.StepStatusInProgress
+				}
+				stepDue := cursor.AddDate(0, 0, ts.EstimatedDays)
+				if !ts.IsParallel {
+					cursor = stepDue
+				}
+				steps = append(steps, models.ProjectStep{
+					ProjectID:              project.ID,
+					Title:                  ts.Title,
+					Description:            ts.Description,
+					OrderIndex:             ts.OrderIndex,
+					WeightPercent:          ts.WeightPercent,
+					EstimatedDays:          ts.EstimatedDays,
+					IsParallel:             ts.IsParallel,
+					Status:                 stepStatus,
+					BallInCourt:            ts.DefaultOwnerRole,
+					RequiresClientApproval: ts.RequiresClientApproval,
+					RequiresFile:           ts.RequiresFile,
+					DueDate:                &stepDue,
+				})
+			}
+			if err := tx.Create(&steps).Error; err != nil {
+				return err
+			}
+			if err := recalculateProject(tx, project.ID); err != nil {
+				return err
+			}
+		}
+
+		return tx.Create(&models.AuditLog{
+			UserID:     middleware.GetUserUUID(c),
+			IP:         middleware.GetRealIP(c),
+			Action:     "PROJECT_CREATED",
+			EntityType: "project",
+			EntityID:   project.ID.String(),
+			MetaJSON:   models.JSONB{"code": project.Code, "title": project.Title},
+		}).Error
+	})
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ایجاد پروژه"})
+	}
+
+	_ = h.db.Preload("Steps", func(db *gorm.DB) *gorm.DB {
+		return db.Order("order_index ASC, created_at ASC")
+	}).First(&project, "id = ?", project.ID).Error
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"project": project})
+}
+
+func (h *ProjectHandler) Get(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+
+	var project models.Project
+	err = h.db.
+		Preload("Steps", func(db *gorm.DB) *gorm.DB {
+			return db.Order("order_index ASC, created_at ASC")
+		}).
+		First(&project, "id = ?", id).Error
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "پروژه یافت نشد"})
+	}
+
+	// Calculate FIFO rank
+	var all []models.Project
+	_ = h.db.Find(&all).Error
+	sortProjectsByQueueMode(all, h.getQueueMode())
+	for _, p := range all {
+		if p.ID == project.ID {
+			project.QueueRank = p.QueueRank
+			break
+		}
+	}
+
+	return c.JSON(fiber.Map{"project": project})
+}
+
+func (h *ProjectHandler) Update(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+
+	var project models.Project
+	if err := h.db.First(&project, "id = ?", id).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "پروژه یافت نشد"})
+	}
+
+	var body struct {
+		Title            *string               `json:"title"`
+		ClientName       *string               `json:"client_name"`
+		ClientNationalID *string               `json:"client_national_id"`
+		ClientPhone      *string               `json:"client_phone"`
+		Address          *string               `json:"address"`
+		AreaSqm          *float64              `json:"area_sqm"`
+		Floors           *int                  `json:"floors"`
+		UsageType        *string               `json:"usage_type"`
+		Status           *models.ProjectStatus `json:"status"`
+		DueDate          *string               `json:"due_date"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فرمت اطلاعات نامعتبر است"})
+	}
+
+	if body.Title != nil && strings.TrimSpace(*body.Title) != "" {
+		project.Title = strings.TrimSpace(*body.Title)
+	}
+	if body.ClientName != nil && strings.TrimSpace(*body.ClientName) != "" {
+		project.ClientName = strings.TrimSpace(*body.ClientName)
+	}
+	if body.ClientNationalID != nil {
+		project.ClientNationalID = strings.TrimSpace(*body.ClientNationalID)
+	}
+	if body.ClientPhone != nil {
+		project.ClientPhone = strings.TrimSpace(*body.ClientPhone)
+	}
+	if body.Address != nil {
+		project.Address = strings.TrimSpace(*body.Address)
+	}
+	if body.AreaSqm != nil {
+		project.AreaSqm = *body.AreaSqm
+	}
+	if body.Floors != nil {
+		project.Floors = *body.Floors
+	}
+	if body.UsageType != nil {
+		project.UsageType = *body.UsageType
+	}
+	if body.Status != nil {
+		project.Status = *body.Status
+	}
+	if body.DueDate != nil && *body.DueDate != "" {
+		if parsed, err := time.Parse("2006-01-02", *body.DueDate); err == nil {
+			project.DueDate = &parsed
+		}
+	}
+
+	if err := h.db.Save(&project).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ویرایش پروژه"})
+	}
+
+	return c.JSON(fiber.Map{"project": project})
+}
+
+func (h *ProjectHandler) UpdatePriority(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+
+	var body struct {
+		Priority models.ProjectPriority `json:"priority"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فرمت اطلاعات نامعتبر است"})
+	}
+	if body.Priority != models.PriorityVIP && body.Priority != models.PriorityNormal {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "اولویت نامعتبر است"})
+	}
+
+	if err := h.db.Model(&models.Project{}).Where("id = ?", id).Update("priority", body.Priority).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در تغییر اولویت"})
+	}
+	return c.JSON(fiber.Map{"message": "اولویت بروزرسانی شد", "priority": body.Priority})
+}
+
+func (h *ProjectHandler) Reorder(c *fiber.Ctx) error {
+	var body struct {
+		OrderedIDs []string `json:"ordered_ids"`
+	}
+	if err := c.BodyParser(&body); err != nil || len(body.OrderedIDs) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "لیست ترتیب پروژه‌ها نامعتبر است"})
+	}
+
+	err := h.db.Transaction(func(tx *gorm.DB) error {
+		for idx, rawID := range body.OrderedIDs {
+			parsed, err := uuid.Parse(rawID)
+			if err != nil {
+				continue
+			}
+			if err := tx.Model(&models.Project{}).Where("id = ?", parsed).Update("manual_order", idx+1).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در مرتب‌سازی صف"})
+	}
+	return c.JSON(fiber.Map{"message": "ترتیب صف دستی ذخیره شد"})
+}
+
+func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
+	projectID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+	stepID, err := uuid.Parse(c.Params("stepId"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه مرحله نامعتبر است"})
+	}
+
+	var step models.ProjectStep
+	if err := h.db.Where("id = ? AND project_id = ?", stepID, projectID).First(&step).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "مرحله یافت نشد"})
+	}
+
+	var body struct {
+		Status       *models.StepStatus `json:"status"`
+		BallInCourt  *models.OwnerRole  `json:"ball_in_court"`
+		Note         *string            `json:"note"`
+		InternalNote *string            `json:"internal_note"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فرمت اطلاعات نامعتبر است"})
+	}
+
+	err = h.db.Transaction(func(tx *gorm.DB) error {
+		if body.Status != nil {
+			step.Status = *body.Status
+			if *body.Status == models.StepStatusCompleted || *body.Status == models.StepStatusSkipped {
+				now := time.Now()
+				step.CompletedAt = &now
+			} else {
+				step.CompletedAt = nil
+			}
+			// Sync ball_in_court with explicit waiting status
+			switch *body.Status {
+			case models.StepStatusWaitingClient:
+				step.BallInCourt = models.OwnerClient
+			case models.StepStatusWaitingOrg:
+				step.BallInCourt = models.OwnerOrg
+			case models.StepStatusWaitingPartner:
+				step.BallInCourt = models.OwnerPartner
+			case models.StepStatusInProgress:
+				if body.BallInCourt == nil {
+					step.BallInCourt = models.OwnerOffice
+				}
+			}
+		}
+		if body.BallInCourt != nil {
+			step.BallInCourt = *body.BallInCourt
+		}
+		if body.Note != nil {
+			step.Note = *body.Note
+		}
+		if body.InternalNote != nil {
+			step.InternalNote = *body.InternalNote
+		}
+
+		if err := tx.Save(&step).Error; err != nil {
+			return err
+		}
+		return recalculateProject(tx, projectID)
+	})
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در بروزرسانی مرحله"})
+	}
+
+	var project models.Project
+	_ = h.db.Preload("Steps", func(db *gorm.DB) *gorm.DB {
+		return db.Order("order_index ASC, created_at ASC")
+	}).First(&project, "id = ?", projectID).Error
+
+	return c.JSON(fiber.Map{"project": project, "step": step})
+}
+
+func (h *ProjectHandler) AddStep(c *fiber.Ctx) error {
+	projectID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+
+	var body struct {
+		Title         string           `json:"title"`
+		Description   string           `json:"description"`
+		WeightPercent int              `json:"weight_percent"`
+		EstimatedDays int              `json:"estimated_days"`
+		IsParallel    bool             `json:"is_parallel"`
+		BallInCourt   models.OwnerRole `json:"ball_in_court"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فرمت اطلاعات نامعتبر است"})
+	}
+	body.Title = strings.TrimSpace(body.Title)
+	if body.Title == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "عنوان مرحله الزامی است"})
+	}
+	if body.BallInCourt == "" {
+		body.BallInCourt = models.OwnerOffice
+	}
+	if body.EstimatedDays <= 0 {
+		body.EstimatedDays = 3
+	}
+
+	var maxIdx int
+	_ = h.db.Model(&models.ProjectStep{}).Where("project_id = ?", projectID).Select("COALESCE(MAX(order_index), 0)").Scan(&maxIdx).Error
+
+	step := models.ProjectStep{
+		ProjectID:     projectID,
+		Title:         body.Title,
+		Description:   strings.TrimSpace(body.Description),
+		OrderIndex:    maxIdx + 1,
+		WeightPercent: body.WeightPercent,
+		EstimatedDays: body.EstimatedDays,
+		IsParallel:    body.IsParallel,
+		Status:        models.StepStatusPending,
+		BallInCourt:   body.BallInCourt,
+	}
+
+	err = h.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&step).Error; err != nil {
+			return err
+		}
+		return recalculateProject(tx, projectID)
+	})
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در افزودن مرحله جدید"})
+	}
+
+	var project models.Project
+	_ = h.db.Preload("Steps", func(db *gorm.DB) *gorm.DB {
+		return db.Order("order_index ASC, created_at ASC")
+	}).First(&project, "id = ?", projectID).Error
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"project": project, "step": step})
+}

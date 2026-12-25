@@ -1,0 +1,613 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  Eye,
+  FileUp,
+  Loader2,
+  MessageSquareWarning,
+  Upload,
+} from "lucide-react";
+import { api, type Project } from "@/lib/api";
+import { BALL_IN_COURT_META, STEP_STATUS_META } from "@/lib/phase2";
+import { DOC_CATEGORY_META, DOC_STATUS_META } from "@/lib/phase3";
+import type { DrawingDocument, LobbyRules } from "@/lib/phase3-types";
+import DrawingViewer from "./DrawingViewer";
+
+export default function LobbyDashboard({ initialToken }: { initialToken?: string }) {
+  const [loading, setLoading] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Login form (national_id + phone)
+  const [nationalId, setNationalId] = useState("");
+  const [phone, setPhone] = useState("");
+  const [loggingIn, setLoggingIn] = useState(false);
+
+  // Lobby data
+  const [officeName, setOfficeName] = useState("دفتر فنی");
+  const [project, setProject] = useState<Project | null>(null);
+  const [queueRank, setQueueRank] = useState(0);
+  const [documents, setDocuments] = useState<DrawingDocument[]>([]);
+  const [rules, setRules] = useState<LobbyRules | null>(null);
+
+  // Viewer & review state
+  const [viewerDoc, setViewerDoc] = useState<DrawingDocument | null>(null);
+  const [rejectDoc, setRejectDoc] = useState<DrawingDocument | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [submittingReview, setSubmittingReview] = useState(false);
+
+  // Client doc upload
+  const [docTitle, setDocTitle] = useState("");
+  const [docFile, setDocFile] = useState<File | null>(null);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+
+  const loadLobby = useCallback(async () => {
+    try {
+      const res = await api.lobbyGetProject();
+      setOfficeName(res.office_name);
+      setProject(res.project);
+      setQueueRank(res.queue_rank);
+      setDocuments(res.documents || []);
+      setRules(res.rules);
+      setAuthenticated(true);
+    } catch {
+      setAuthenticated(false);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialToken) {
+      api
+        .lobbyAuth({ token: initialToken })
+        .then(() => loadLobby())
+        .catch((err) => {
+          setError(err instanceof Error ? err.message : "لینک لابی معتبر نیست.");
+          setLoading(false);
+        });
+    } else {
+      loadLobby();
+    }
+  }, [initialToken, loadLobby]);
+
+  const handleManualLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoggingIn(true);
+    try {
+      await api.lobbyAuth({ national_id: nationalId.trim(), phone: phone.trim() });
+      await loadLobby();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "پرونده‌ای با این مشخصات یافت نشد.");
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const handleApprove = async (doc: DrawingDocument) => {
+    setError(null);
+    setNotice(null);
+    setSubmittingReview(true);
+    try {
+      await api.lobbyReviewDocument(doc.id, "APPROVED", "");
+      setNotice(`نقشه «${doc.title}» با موفقیت تایید نهایی شد.`);
+      await loadLobby();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در ثبت تایید");
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  const handleRejectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectDoc) return;
+    setError(null);
+    setNotice(null);
+    setSubmittingReview(true);
+    try {
+      const res = await api.lobbyReviewDocument(rejectDoc.id, "REVISION_REQUESTED", rejectReason);
+      setNotice(
+        res.exceeded_free
+          ? "درخواست اصلاحیه ثبت شد. توجه: تعداد اصلاحیه‌ها از سقف رایگان عبور کرده است."
+          : "درخواست اصلاحیه با موفقیت برای دفتر فنی ارسال شد."
+      );
+      setRejectDoc(null);
+      setRejectReason("");
+      await loadLobby();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در ثبت درخواست اصلاحیه");
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  const handleUploadClientDoc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!docFile) return;
+    setUploadingDoc(true);
+    setError(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", docFile);
+      fd.append("title", docTitle.trim() || docFile.name);
+      await api.lobbyUploadClientDoc(fd);
+      setDocTitle("");
+      setDocFile(null);
+      setNotice("مدرک شما با موفقیت در پرونده بارگذاری شد.");
+      await loadLobby();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در آپلود مدرک");
+    } finally {
+      setUploadingDoc(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <Loader2 className="w-6 h-6 animate-spin text-emerald-600" />
+      </div>
+    );
+  }
+
+  if (!authenticated || !project) {
+    return (
+      <main className="min-h-screen flex items-center justify-center p-6 bg-gradient-to-br from-slate-50 via-emerald-50/30 to-slate-100">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm p-8 space-y-6">
+          <div className="text-center space-y-2">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-600 text-white flex items-center justify-center mx-auto shadow-lg shadow-emerald-600/20">
+              <Building2 className="w-7 h-7" />
+            </div>
+            <h1 className="text-xl font-bold text-slate-900">لابی اختصاصی کارفرما</h1>
+            <p className="text-sm text-slate-500">
+              برای پیگیری پرونده و بررسی نقشه‌ها، کد ملی و شماره موبایل خود را وارد کنید
+            </p>
+          </div>
+
+          {error && (
+            <div role="alert" className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={handleManualLogin} className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="block text-sm font-medium text-slate-700">کد ملی</label>
+              <input
+                required
+                dir="ltr"
+                inputMode="numeric"
+                value={nationalId}
+                onChange={(e) => setNationalId(e.target.value)}
+                placeholder="0012345678"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-left"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-sm font-medium text-slate-700">شماره موبایل</label>
+              <input
+                required
+                dir="ltr"
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="09123456789"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-left"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loggingIn}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+            >
+              {loggingIn ? "در حال بررسی..." : "ورود به پرونده"}
+            </button>
+          </form>
+        </div>
+      </main>
+    );
+  }
+
+  const ball = BALL_IN_COURT_META[project.ball_in_court] || BALL_IN_COURT_META.OFFICE;
+
+  return (
+    <div className="min-h-screen bg-slate-50 pb-28 sm:pb-16">
+      <header className="bg-white/95 backdrop-blur border-b border-slate-200 sticky top-0 z-20 px-4 py-3">
+        <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <Building2 className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs text-slate-500">{officeName}</div>
+              <div className="text-sm font-bold text-slate-900 truncate">لابی کارفرما</div>
+            </div>
+          </div>
+          <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 shrink-0">
+            {project.code}
+          </span>
+        </div>
+      </header>
+
+      <main className="max-w-4xl mx-auto p-4 sm:p-6 space-y-6">
+        {notice && (
+          <div className="flex items-center gap-2 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{notice}</span>
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+            {error}
+          </div>
+        )}
+
+        {/* Progress & Ball in Court */}
+        <section id="lobby-progress" className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4 scroll-mt-20">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900">{project.title}</h1>
+              <p className="text-xs text-slate-500 mt-1">
+                کارفرما: {project.client_name} • {project.usage_type} • {project.area_sqm} متر
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`text-xs font-bold px-3 py-1 rounded-full border ${ball.badgeClass}`}>
+                نوبت اقدام: {ball.label}
+              </span>
+              {rules?.show_queue && queueRank > 0 && (
+                <span className="text-xs font-bold px-3 py-1 rounded-full bg-slate-900 text-white">
+                  رتبه در صف: #{queueRank}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-slate-600">پیشرفت کل پرونده</span>
+              <span className="font-extrabold text-emerald-700">{project.progress_percent}%</span>
+            </div>
+            <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 rounded-full transition-all"
+                style={{ width: `${project.progress_percent}%` }}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Client Login Credentials Reminder Card */}
+        <section className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="space-y-1">
+            <div className="font-bold text-emerald-900 text-sm">اطلاعات ورود مجدد شما به لابی</div>
+            <p className="text-emerald-800">
+              نام کاربری (کد ملی): <strong className="font-mono">{project.client_national_id || "—"}</strong>
+              {" • "}
+              رمز/تایید (شماره موبایل): <strong className="font-mono" dir="ltr">{project.client_phone || "—"}</strong>
+            </p>
+          </div>
+          <span className="text-[11px] bg-white border border-emerald-200 text-emerald-800 px-3 py-1 rounded-full font-semibold shrink-0">
+            برای ورود بعدی ذخیره کنید
+          </span>
+        </section>
+
+        {/* Required Identity & Property Deed Checklist (Onboarding) */}
+        {rules?.client_doc_upload && (
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">تکمیل مدارک هویتی و سند ملک</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                لطفاً ۵ مدرک زیر را برای تکمیل پرونده در سیستم بارگذاری نمایید.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {[
+                "کارت ملی (رو)",
+                "کارت ملی (پشت)",
+                "شناسنامه (صفحه اول)",
+                "سند ملک (رو)",
+                "سند ملک (پشت)",
+              ].map((reqLabel) => {
+                const uploaded = documents.some((d) => d.title.includes(reqLabel));
+                return (
+                  <label
+                    key={reqLabel}
+                    className={`flex items-center justify-between gap-2 p-3 rounded-xl border text-xs cursor-pointer transition ${
+                      uploaded
+                        ? "border-emerald-300 bg-emerald-50/50 text-emerald-800"
+                        : "border-dashed border-slate-300 bg-slate-50 text-slate-700 hover:border-emerald-400"
+                    }`}
+                  >
+                    <span className="font-semibold">{reqLabel}</span>
+                    <span className="font-bold shrink-0">
+                      {uploaded ? "ارسال شد ✓" : "آپلود"}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      className="sr-only"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setError(null);
+                        try {
+                          const fd = new FormData();
+                          fd.append("file", f);
+                          fd.append("title", reqLabel);
+                          await api.lobbyUploadClientDoc(fd);
+                          setNotice(`مدرک «${reqLabel}» با موفقیت بارگذاری شد.`);
+                          await loadLobby();
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : "خطا در آپلود مدرک");
+                        }
+                      }}
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Documents & Drawings Box */}
+        <section id="lobby-docs" className="space-y-3 scroll-mt-20">
+          <h2 className="text-base font-bold text-slate-900">صندوق نقشه‌ها و مدارک</h2>
+          {documents.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
+              هنوز نقشه یا مدرکی برای بررسی شما ثبت نشده است.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {documents.map((doc) => {
+                const st = DOC_STATUS_META[doc.status] || DOC_STATUS_META.PENDING_REVIEW;
+                const maxFree = rules?.max_free_revisions ?? 3;
+                const exceeded = doc.revision_count >= maxFree;
+                return (
+                  <div
+                    key={doc.id}
+                    className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-bold text-slate-900 text-sm">{doc.title}</h3>
+                          <span className="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                            {DOC_CATEGORY_META[doc.category] || doc.category}
+                          </span>
+                          <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${st.badgeClass}`}>
+                            {st.label}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 flex items-center gap-3">
+                          <span>اصلاحیه‌های انجام‌شده: {doc.revision_count} از {maxFree}</span>
+                          {exceeded && (
+                            <span className="inline-flex items-center gap-1 text-red-600 font-semibold">
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              پایان سقف رایگان
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
+                        <button
+                          type="button"
+                          onClick={() => setViewerDoc(doc)}
+                          className="inline-flex items-center justify-center gap-1.5 px-4 py-3 sm:py-2 rounded-xl bg-slate-900 text-white text-sm sm:text-xs font-semibold hover:bg-slate-800 cursor-pointer touch-manipulation"
+                        >
+                          <Eye className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                          <span>مشاهده و پین‌گذاری نقشه</span>
+                        </button>
+
+                        {doc.category !== "CLIENT_DOC" && doc.status !== "APPROVED" && (
+                          <div className="grid grid-cols-2 sm:flex gap-2">
+                            <button
+                              type="button"
+                              disabled={submittingReview}
+                              onClick={() => handleApprove(doc)}
+                              className="inline-flex items-center justify-center gap-1 px-3 py-3 sm:py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 cursor-pointer touch-manipulation"
+                            >
+                              <CheckCircle2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                              <span>تایید نهایی</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRejectDoc(doc);
+                                setRejectReason("");
+                              }}
+                              className="inline-flex items-center justify-center gap-1 px-3 py-3 sm:py-2 rounded-xl bg-red-50 text-red-700 border border-red-200 text-xs font-semibold hover:bg-red-100 cursor-pointer touch-manipulation"
+                            >
+                              <MessageSquareWarning className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                              <span>اصلاحیه</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Client Document Upload */}
+        {rules?.client_doc_upload && (
+          <section id="lobby-upload" className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4 scroll-mt-20">
+            <h2 className="text-base font-bold text-slate-900">آپلود مدرک توسط کارفرما</h2>
+            <p className="text-xs text-slate-500">
+              تصویر سند، کارت ملی، فیش عوارض یا مدارک مورد نیاز را از این بخش ارسال کنید.
+            </p>
+            <form onSubmit={handleUploadClientDoc} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                value={docTitle}
+                onChange={(e) => setDocTitle(e.target.value)}
+                placeholder="عنوان مدرک (مثال: تصویر سند)"
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+              <label className="flex items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 cursor-pointer truncate">
+                <FileUp className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="truncate">{docFile ? docFile.name : "انتخاب فایل..."}</span>
+                <input
+                  type="file"
+                  className="sr-only"
+                  onChange={(e) => setDocFile(e.target.files?.[0] || null)}
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={uploadingDoc || !docFile}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                {uploadingDoc ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                <span>ارسال مدرک</span>
+              </button>
+            </form>
+          </section>
+        )}
+
+        {/* Timeline */}
+        <section id="lobby-timeline" className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4 scroll-mt-20">
+          <h2 className="text-base font-bold text-slate-900">تایم‌لاین مراحل پرونده</h2>
+          <div className="space-y-2.5">
+            {(project.steps || []).map((step, idx) => {
+              const st = STEP_STATUS_META[step.status] || STEP_STATUS_META.PENDING;
+              return (
+                <div
+                  key={step.id}
+                  className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 transition ${st.cardClass}`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${st.dotClass}`}>
+                      {idx + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <div className={`text-sm font-semibold text-slate-900 truncate ${step.status === "SKIPPED" ? "line-through text-slate-500" : ""}`}>
+                        {step.title}
+                      </div>
+                      {step.note && <div className="text-xs text-slate-600 mt-0.5">{step.note}</div>}
+                    </div>
+                  </div>
+                  <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0 ${st.colorClass}`}>
+                    {st.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </main>
+
+      {/* Reject Reason Modal */}
+      {rejectDoc && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleRejectSubmit}
+            className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl"
+          >
+            <h3 className="text-base font-bold text-slate-900">
+              ثبت درخواست اصلاحیه: {rejectDoc.title}
+            </h3>
+            {rules && rejectDoc.revision_count >= rules.max_free_revisions && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  سقف اصلاحیه رایگان ({rules.max_free_revisions} مرتبه) تکمیل شده است. این اصلاحیه
+                  به‌عنوان خارج از تعرفه ثبت می‌شود.
+                </span>
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <label className="block text-sm font-medium text-slate-700">
+                دلیل و جزئیات اصلاحیه{" "}
+                {rules?.require_reject_reason && <span className="text-red-500">*</span>}
+              </label>
+              <textarea
+                rows={4}
+                required={rules?.require_reject_reason ?? true}
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="لطفاً تغییرات مورد نیاز را دقیق بنویسید..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectDoc(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-sm text-slate-700 cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="submit"
+                disabled={submittingReview}
+                className="px-4 py-2 rounded-xl bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+              >
+                ارسال درخواست اصلاحیه
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {viewerDoc && (
+        <DrawingViewer
+          document={viewerDoc}
+          mode="CLIENT"
+          canPin={rules?.pin_annotations ?? true}
+          onClose={() => setViewerDoc(null)}
+          onPinsChanged={loadLobby}
+        />
+      )}
+
+      {/* Mobile-First Sticky Bottom Navigation Bar */}
+      <nav
+        aria-label="ناوبری سریع لابی"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-2 py-2 grid grid-cols-4 gap-1 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+      >
+        <a
+          href="#lobby-progress"
+          className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700"
+        >
+          <Building2 className="w-4 h-4" />
+          <span>پیشرفت</span>
+        </a>
+        <a
+          href="#lobby-docs"
+          className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700"
+        >
+          <Eye className="w-4 h-4" />
+          <span>نقشه‌ها</span>
+        </a>
+        <a
+          href="#lobby-upload"
+          className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700"
+        >
+          <Upload className="w-4 h-4" />
+          <span>مدارک</span>
+        </a>
+        <a
+          href="#lobby-timeline"
+          className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700"
+        >
+          <CheckCircle2 className="w-4 h-4" />
+          <span>مراحل</span>
+        </a>
+      </nav>
+    </div>
+  );
+}

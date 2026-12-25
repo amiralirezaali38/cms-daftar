@@ -1,0 +1,18 @@
+{
+  "name": "سامانه هوشمند مدیریت دفتر فنی",
+  "short_name": "دفتر فنی",
+  "description": "پلتفرم مدیریت دفتر فنی مهندسی، پروژه‌ها، نقشه‌ها و لابی کارفرما",
+  "lang": "fa",
+  "dir": "rtl",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#059669",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    }
+  ]
+}

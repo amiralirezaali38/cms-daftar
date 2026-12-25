@@ -1,0 +1,238 @@
+package main
+
+import (
+	"context"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/daftar-fani/backend/internal/config"
+	"github.com/daftar-fani/backend/internal/handlers"
+	"github.com/daftar-fani/backend/internal/middleware"
+	"github.com/daftar-fani/backend/internal/models"
+	"github.com/daftar-fani/backend/internal/sms"
+	"github.com/daftar-fani/backend/internal/storage"
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/gofiber/fiber/v2/middleware/limiter"
+	"github.com/gofiber/fiber/v2/middleware/logger"
+	"github.com/gofiber/fiber/v2/middleware/recover"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+func main() {
+	cfg := config.Load()
+
+	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{})
+	if err != nil {
+		log.Fatalf("failed to connect to PostgreSQL: %v", err)
+	}
+
+	if err := models.AutoMigrate(db); err != nil {
+		log.Fatalf("failed to run AutoMigrate: %v", err)
+	}
+
+	if err := models.SeedDefaultTemplates(db); err != nil {
+		log.Printf("warning: failed to seed default templates: %v", err)
+	}
+	if err := models.SeedSmsTemplates(db); err != nil {
+		log.Printf("warning: failed to seed SMS templates: %v", err)
+	}
+
+	store, err := storage.NewProvider(context.Background(), cfg)
+	if err != nil {
+		log.Fatalf("failed to init storage provider: %v", err)
+	}
+	smsSvc := sms.NewService(db, cfg)
+
+	app := fiber.New(fiber.Config{
+		AppName:      "Daftar-Fani Smart Portal API",
+		BodyLimit:    30 * 1024 * 1024,
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 30 * time.Second,
+	})
+
+	app.Use(recover.New())
+	app.Use(middleware.ArvanRealIP())
+	app.Use(logger.New(logger.Config{
+		Format: "[${time}] ${locals:real_client_ip} ${status} - ${latency} ${method} ${path}\n",
+	}))
+	app.Use(cors.New(cors.Config{
+		AllowOrigins:     strings.Join(cfg.CORSOrigins, ","),
+		AllowCredentials: true,
+		AllowHeaders:     "Origin, Content-Type, Accept, Authorization",
+		AllowMethods:     "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+	}))
+
+	if cfg.StorageDriver == "local" {
+		app.Static("/uploads", cfg.LocalUploadDir)
+	}
+
+	healthHandler := handlers.NewHealthHandler(db)
+	setupHandler := handlers.NewSetupHandler(db, cfg)
+	authHandler := handlers.NewAuthHandler(db, cfg)
+	settingsHandler := handlers.NewSettingsHandler(db)
+	storageHandler := handlers.NewStorageHandler(store)
+	templateHandler := handlers.NewTemplateHandler(db)
+	projectHandler := handlers.NewProjectHandler(db)
+	dashboardHandler := handlers.NewDashboardHandler(db)
+	calendarHandler := handlers.NewCalendarHandler(db)
+	docHandler := handlers.NewDocumentHandler(db, cfg, store)
+	lobbyHandler := handlers.NewLobbyHandler(db, cfg, store)
+	guestHandler := handlers.NewGuestHandler(db)
+	stampHandler := handlers.NewStampHandler(db, store)
+	inspectionHandler := handlers.NewInspectionHandler(db, store)
+	reportHandler := handlers.NewReportHandler(db, cfg)
+	teamHandler := handlers.NewTeamHandler(db)
+	partnerHandler := handlers.NewPartnerHandler(db, store, smsSvc)
+	voiceHandler := handlers.NewVoiceHandler(db, store)
+	smsHandler := handlers.NewSmsHandler(db, smsSvc)
+	portfolioHandler := handlers.NewPortfolioHandler(db, store)
+	licenseHandler := handlers.NewLicenseHandler(db, cfg)
+
+	app.Get("/healthz", healthHandler.Check)
+
+	api := app.Group("/api/v1")
+
+	authLimiter := limiter.New(limiter.Config{
+		Max:        40,
+		Expiration: 1 * time.Minute,
+		KeyGenerator: func(c *fiber.Ctx) string {
+			return middleware.GetRealIP(c)
+		},
+	})
+
+	// Phase 1 routes
+	api.Get("/setup/status", setupHandler.Status)
+	api.Post("/setup/initialize", authLimiter, setupHandler.Initialize)
+
+	api.Post("/auth/login", authLimiter, authHandler.Login)
+	api.Post("/auth/logout", authHandler.Logout)
+	api.Get("/auth/me", middleware.AuthRequired(cfg), authHandler.Me)
+
+	api.Get("/settings", middleware.AuthRequired(cfg), settingsHandler.GetAll)
+	api.Put("/settings", middleware.AuthRequired(cfg), middleware.RequireRole(models.RoleOwner), settingsHandler.Update)
+
+	api.Post("/storage/upload", authLimiter, storageHandler.Upload)
+
+	// Secure file stream (checks staff cookie, lobby cookie, or ?guest_token=)
+	api.Get("/versions/:versionId/file", docHandler.ServeFile)
+
+	// Phase 3: Public Guest Share Link & Phase 5 Public Partner Lobby (with OTP)
+	api.Get("/guest/:token", guestHandler.GetByToken)
+	api.Get("/partner-lobby/:token", partnerHandler.GetPartnerLobby)
+	api.Post("/partner-lobby/:token/otp/request", authLimiter, partnerHandler.RequestPartnerOTP)
+	api.Post("/partner-lobby/:token/otp/verify", authLimiter, partnerHandler.VerifyPartnerOTP)
+	api.Post("/partner-lobby/:token/upload", authLimiter, partnerHandler.UploadPartnerOutput)
+
+	// Phase 6: Public Portfolio Showcase & Consultation Leads
+	api.Get("/public/portfolio", portfolioHandler.PublicPortfolio)
+	api.Post("/public/consultation", authLimiter, portfolioHandler.CreateConsultation)
+
+	// Phase 3: Client Lobby
+	api.Post("/lobby/auth", authLimiter, lobbyHandler.Auth)
+	lobby := api.Group("/lobby", middleware.LobbyAuthRequired(cfg))
+	lobby.Post("/otp/request", authLimiter, lobbyHandler.RequestOTP)
+	lobby.Post("/otp/verify", authLimiter, lobbyHandler.VerifyOTP)
+	lobby.Get("/project", lobbyHandler.GetProject)
+	lobby.Post("/documents/:docId/review", lobbyHandler.ReviewDocument)
+	lobby.Post("/versions/:versionId/pins", lobbyHandler.CreatePin)
+	lobby.Post("/upload-client-doc", lobbyHandler.UploadClientDoc)
+
+	// Phase 2 & 3 Protected Admin routes
+	protected := api.Group("", middleware.AuthRequired(cfg))
+
+	// Templates (read for all staff, write/delete restricted to OWNER & TECH_PARTNER)
+	protected.Get("/templates", templateHandler.List)
+	protected.Get("/templates/:id", templateHandler.Get)
+	protected.Post("/templates", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), templateHandler.Create)
+	protected.Put("/templates/:id", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), templateHandler.Update)
+	protected.Delete("/templates/:id", middleware.RequireRole(models.RoleOwner), templateHandler.Delete)
+
+	// Projects & Smart Queue (INTERN can view & update step notes/progress, cannot reorder/VIP/create/save-as-template)
+	protected.Get("/projects", projectHandler.List)
+	protected.Post("/projects", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), projectHandler.Create)
+	protected.Patch("/projects/reorder", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), projectHandler.Reorder)
+	protected.Get("/projects/:id", projectHandler.Get)
+	protected.Put("/projects/:id", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), projectHandler.Update)
+	protected.Patch("/projects/:id/priority", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), projectHandler.UpdatePriority)
+	protected.Post("/projects/:id/steps", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), projectHandler.AddStep)
+	protected.Patch("/projects/:id/steps/:stepId", projectHandler.UpdateStep)
+	protected.Post("/projects/:id/save-as-template", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), templateHandler.SaveProjectAsTemplate)
+
+	// Documents, Versions, Pins, Share Links, QR
+	protected.Get("/projects/:id/documents", docHandler.ListByProject)
+	protected.Post("/projects/:id/documents", docHandler.CreateDocument)
+	protected.Post("/documents/:docId/versions", docHandler.UploadVersion)
+	protected.Get("/versions/:versionId/pins", docHandler.ListPins)
+	protected.Post("/versions/:versionId/pins", docHandler.CreatePin)
+	protected.Patch("/pins/:pinId/resolve", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), docHandler.ResolvePin)
+	protected.Get("/projects/:id/share-links", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), docHandler.ListShareLinks)
+	protected.Post("/projects/:id/share-links", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), docHandler.CreateShareLink)
+	protected.Patch("/share-links/:linkId/revoke", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), docHandler.RevokeShareLink)
+	protected.Get("/projects/:id/qrcode", docHandler.GetQRCodeData)
+
+	// Dashboard & Calendar
+	protected.Get("/dashboard/stats", dashboardHandler.Stats)
+	protected.Get("/notifications", dashboardHandler.Notifications)
+	protected.Get("/calendar/events", calendarHandler.List)
+	protected.Post("/calendar/events", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), calendarHandler.Create)
+	protected.Delete("/calendar/events/:id", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), calendarHandler.Delete)
+
+	// Phase 4: Digital Stamps (OWNER only), Field Inspections & Legal PDF Report
+	protected.Get("/stamps", middleware.RequireRole(models.RoleOwner), stampHandler.List)
+	protected.Post("/stamps", middleware.RequireRole(models.RoleOwner), stampHandler.Create)
+	protected.Post("/versions/:versionId/stamp", middleware.RequireRole(models.RoleOwner), stampHandler.ApplyToVersion)
+
+	protected.Get("/projects/:id/inspections", inspectionHandler.ListByProject)
+	protected.Post("/projects/:id/inspections", inspectionHandler.Create)
+	protected.Post("/inspections/:inspectionId/fix-photo", inspectionHandler.UploadFixPhoto)
+
+	protected.Get("/projects/:id/report.pdf", reportHandler.ProjectReportPDF)
+
+	// Phase 5: Internal Team (OWNER only), Draft Queue, Partners, Voice Notes & SMS
+	protected.Get("/team/users", middleware.RequireRole(models.RoleOwner), teamHandler.ListUsers)
+	protected.Post("/team/users", middleware.RequireRole(models.RoleOwner), teamHandler.CreateUser)
+	protected.Put("/team/users/:id", middleware.RequireRole(models.RoleOwner), teamHandler.UpdateUser)
+	protected.Patch("/team/users/:id/role", middleware.RequireRole(models.RoleOwner), teamHandler.UpdateRole)
+	protected.Delete("/team/users/:id", middleware.RequireRole(models.RoleOwner), teamHandler.DeleteUser)
+
+	protected.Get("/drafts", teamHandler.ListDrafts)
+	protected.Post("/drafts/:id/approve", middleware.RequireRole(models.RoleOwner), teamHandler.ApproveDraft)
+	protected.Post("/drafts/:id/reject", middleware.RequireRole(models.RoleOwner), teamHandler.RejectDraft)
+
+	protected.Get("/partners", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), partnerHandler.List)
+	protected.Post("/partners", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), partnerHandler.Create)
+	protected.Put("/partners/:id", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), partnerHandler.Update)
+	protected.Delete("/partners/:id", middleware.RequireRole(models.RoleOwner), partnerHandler.Delete)
+	protected.Get("/projects/:id/assignments", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), partnerHandler.ListAssignments)
+	protected.Post("/projects/:id/assignments", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), partnerHandler.CreateAssignment)
+	protected.Post("/assignments/:id/review", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), partnerHandler.ReviewAssignment)
+
+	protected.Get("/projects/:id/voice-notes", voiceHandler.ListByProject)
+	protected.Post("/projects/:id/voice-notes", voiceHandler.Create)
+
+	protected.Get("/sms/templates", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), smsHandler.ListTemplates)
+	protected.Put("/sms/templates/:id", middleware.RequireRole(models.RoleOwner), smsHandler.UpdateTemplate)
+	protected.Get("/sms/logs", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), smsHandler.ListLogs)
+	protected.Post("/sms/nudge/run", middleware.RequireRole(models.RoleOwner), smsHandler.RunAutoNudge)
+
+	// Phase 6: Portfolio Admin, Leads, License & Interactive Tour Onboarding
+	protected.Get("/admin/portfolio", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), portfolioHandler.AdminList)
+	protected.Post("/admin/portfolio", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), portfolioHandler.AdminCreate)
+	protected.Post("/admin/portfolio/upload", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), portfolioHandler.AdminUploadAsset)
+	protected.Put("/admin/portfolio/:id", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), portfolioHandler.AdminUpdate)
+	protected.Delete("/admin/portfolio/:id", middleware.RequireRole(models.RoleOwner), portfolioHandler.AdminDelete)
+	protected.Get("/admin/leads", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), portfolioHandler.AdminListLeads)
+	protected.Patch("/admin/leads/:id/status", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), portfolioHandler.AdminUpdateLeadStatus)
+
+	protected.Get("/license/status", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), licenseHandler.Status)
+	protected.Post("/license/activate", middleware.RequireRole(models.RoleOwner), licenseHandler.Activate)
+	protected.Patch("/onboarding/tour", licenseHandler.SaveTourStatus)
+
+	log.Printf("Daftar-Fani API listening on :%s (env=%s, storage=%s)", cfg.Port, cfg.AppEnv, cfg.StorageDriver)
+	if err := app.Listen(":" + cfg.Port); err != nil {
+		log.Fatalf("server stopped: %v", err)
+	}
+}
