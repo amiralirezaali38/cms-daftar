@@ -252,6 +252,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       allowedRoles: ["OWNER", "TECH_PARTNER", "SECRETARY"],
     },
     {
+      href: "/admin/license",
+      label: "مدیریت لایسنس",
+      icon: KeyRound,
+      visible: true,
+      allowedRoles: ["OWNER"],
+    },
+    {
       href: "/admin/settings",
       label: "تنظیمات سامانه",
       icon: Settings,
