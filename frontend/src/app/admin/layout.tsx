@@ -34,7 +34,7 @@ import {
 } from "lucide-react";
 import { api, type UserProfile } from "@/lib/api";
 import { DEFAULT_SYSTEM_SETTINGS, type SystemSettings } from "@/lib/settings";
-import ProductTourAutoStart, { startProductTour } from "@/components/ProductTour";
+import SectionGuideOverlay from "@/components/SectionGuideOverlay";
 import LiveNotifications from "@/components/LiveNotifications";
 import CommandPalette from "@/components/CommandPalette";
 
@@ -362,7 +362,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           type="button"
           onClick={() => {
             setMobileOpen(false);
-            startProductTour(settings);
+            window.dispatchEvent(new CustomEvent("daftar-replay-section-guide"));
           }}
           className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium text-emerald-300 hover:bg-slate-800 transition cursor-pointer"
         >
@@ -490,7 +490,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       </div>
       <CommandPalette />
       <LiveNotifications />
-      <ProductTourAutoStart settings={settings} />
+      {!isAccessDenied && <SectionGuideOverlay pathname={pathname} />}
     </div>
   );
 }
