@@ -373,6 +373,26 @@ export default function AdminSettingsPage() {
           type="button"
           onClick={async () => {
             const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8081";
+            const resp = await fetch(`${apiBase}/api/v1/admin/backup/full.zip`, { credentials: "include" });
+            if (!resp.ok) return;
+            const blob = await resp.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `daftar-fani-full-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+            a.click();
+            URL.revokeObjectURL(url);
+          }}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 cursor-pointer shadow-sm"
+        >
+          <Database className="w-4 h-4" />
+          <span>دانلود بکاپ کامل کل پروژه (دیتابیس + همه نقشه‌ها و فایل‌ها ZIP)</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={async () => {
+            const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8081";
             const resp = await fetch(`${apiBase}/api/v1/admin/backup/export`, { credentials: "include" });
             const json = await resp.json();
             const blob = new Blob([JSON.stringify(json, null, 2)], { type: "application/json" });

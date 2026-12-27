@@ -9,6 +9,7 @@ import (
 
 	"github.com/daftar-fani/backend/internal/config"
 	"github.com/daftar-fani/backend/internal/handlers"
+	"github.com/daftar-fani/backend/internal/license"
 	"github.com/daftar-fani/backend/internal/middleware"
 	"github.com/daftar-fani/backend/internal/models"
 	"github.com/daftar-fani/backend/internal/sms"
@@ -71,16 +72,22 @@ func main() {
 		app.Static("/uploads/branding", filepath.Join(cfg.LocalUploadDir, "branding"))
 	}
 
+	licenseValidator := license.NewValidator(license.NewGormStateStore(db), cfg)
+	licenseValidator.StartHeartbeatScheduler(context.Background())
+
+	app.Use(middleware.TenantContext())
+
 	healthHandler := handlers.NewHealthHandler(db)
 	setupHandler := handlers.NewSetupHandler(db, cfg)
-	authHandler := handlers.NewAuthHandler(db, cfg)
-	settingsHandler := handlers.NewSettingsHandler(db)
+	authHandler := handlers.NewAuthHandler(db, cfg, licenseValidator)
+	settingsHandler := handlers.NewSettingsHandler(db, store, cfg, licenseValidator)
 	storageHandler := handlers.NewStorageHandler(store)
 	templateHandler := handlers.NewTemplateHandler(db)
 	projectHandler := handlers.NewProjectHandler(db, smsSvc)
 	dashboardHandler := handlers.NewDashboardHandler(db)
 	calendarHandler := handlers.NewCalendarHandler(db)
 	docHandler := handlers.NewDocumentHandler(db, cfg, store, smsSvc)
+	docHandler.SetLicenseValidator(licenseValidator)
 	lobbyHandler := handlers.NewLobbyHandler(db, cfg, store)
 	guestHandler := handlers.NewGuestHandler(db)
 	stampHandler := handlers.NewStampHandler(db, store)
@@ -91,7 +98,7 @@ func main() {
 	voiceHandler := handlers.NewVoiceHandler(db, store)
 	smsHandler := handlers.NewSmsHandler(db, smsSvc)
 	portfolioHandler := handlers.NewPortfolioHandler(db, store)
-	licenseHandler := handlers.NewLicenseHandler(db, cfg)
+	licenseHandler := handlers.NewLicenseHandler(db, cfg, licenseValidator)
 	financeHandler := handlers.NewFinanceHandler(db)
 	messengerHandler := handlers.NewMessengerHandler(db, cfg, store)
 
@@ -155,8 +162,11 @@ func main() {
 	lobby.Post("/versions/:versionId/pins", lobbyHandler.CreatePin)
 	lobby.Post("/upload-client-doc", lobbyHandler.UploadClientDoc)
 
-	// Phase 2 & 3 Protected Admin routes
-	protected := api.Group("", middleware.AuthRequired(cfg))
+	// Phase 2 & 3 Protected Admin routes (with global Ed25519 LicenseGuard)
+	api.Get("/license/status", middleware.AuthRequired(cfg), middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), licenseHandler.Status)
+	api.Post("/license/activate", authLimiter, middleware.AuthRequired(cfg), middleware.RequireRole(models.RoleOwner), licenseHandler.Activate)
+
+	protected := api.Group("", middleware.AuthRequired(cfg), middleware.LicenseGuard(licenseValidator, cfg))
 
 	// Templates (read for all staff, write/delete restricted to OWNER & TECH_PARTNER)
 	protected.Get("/templates", templateHandler.List)
@@ -254,8 +264,7 @@ func main() {
 	protected.Get("/admin/leads", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), portfolioHandler.AdminListLeads)
 	protected.Patch("/admin/leads/:id/status", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), portfolioHandler.AdminUpdateLeadStatus)
 
-	protected.Get("/license/status", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), licenseHandler.Status)
-	protected.Post("/license/activate", middleware.RequireRole(models.RoleOwner), licenseHandler.Activate)
+	protected.Get("/versions/:versionId/presigned-url", docHandler.GetPresignedURL)
 	protected.Patch("/onboarding/tour", licenseHandler.SaveTourStatus)
 
 	// Independent Messenger Add-ons (Telegram, Eitaa, WhatsApp)
@@ -265,8 +274,9 @@ func main() {
 	protected.Get("/projects/:id/messengers", messengerHandler.GetProjectMessengers)
 	protected.Put("/projects/:id/messengers", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), messengerHandler.UpdateProjectMessengers)
 
-	// One-click Backup Export (OWNER only)
+	// One-click Backup Export (OWNER only: JSON & Full ZIP with DB + All Files)
 	protected.Get("/admin/backup/export", middleware.RequireRole(models.RoleOwner), settingsHandler.ExportBackup)
+	protected.Get("/admin/backup/full.zip", middleware.RequireRole(models.RoleOwner), settingsHandler.ExportFullBackupZip)
 
 	log.Printf("Daftar-Fani API listening on :%s (env=%s, storage=%s)", cfg.Port, cfg.AppEnv, cfg.StorageDriver)
 	if err := app.Listen(":" + cfg.Port); err != nil {

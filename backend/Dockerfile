@@ -8,8 +8,11 @@ RUN apk add --no-cache git ca-certificates tzdata
 COPY go.mod ./
 RUN go mod download
 
+ARG LICENSE_PUBLIC_KEY=""
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /server ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+    -ldflags="-s -w -X github.com/daftar-fani/backend/internal/license.EmbeddedPublicKey=${LICENSE_PUBLIC_KEY}" \
+    -o /server ./cmd/server
 
 FROM alpine:3.20 AS runner
 WORKDIR /app

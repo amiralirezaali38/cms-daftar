@@ -841,12 +841,26 @@ func (p *ProjectPayment) BeforeCreate(tx *gorm.DB) error {
 
 func (ProjectPayment) TableName() string { return "project_payments" }
 
+// LicenseState stores the active Ed25519 license token and anti-clock-rollback watermark
+// protected by an HMAC-SHA256 integrity hash against direct database tampering.
+type LicenseState struct {
+	ID              string     `gorm:"primaryKey;size:32;default:'primary'" json:"id"`
+	Token           string     `gorm:"type:text;not null" json:"token"`
+	MaxSeenUnix     int64      `gorm:"not null;default:0" json:"max_seen_unix"`
+	IntegrityHash   string     `gorm:"size:128;not null" json:"integrity_hash"`
+	LastHeartbeatAt *time.Time `json:"last_heartbeat_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+func (LicenseState) TableName() string { return "license_state" }
+
 func AutoMigrate(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&Setting{},
 		&User{},
 		&AuditLog{},
 		&License{},
+		&LicenseState{},
 		&WorkflowTemplate{},
 		&WorkflowTemplateStep{},
 		&Project{},

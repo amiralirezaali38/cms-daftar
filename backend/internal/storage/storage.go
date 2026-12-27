@@ -27,10 +27,13 @@ type UploadResult struct {
 type Provider interface {
 	Upload(ctx context.Context, folder, filename, contentType string, data []byte) (*UploadResult, error)
 	Read(ctx context.Context, key string) ([]byte, error)
+	PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error)
+	PresignPut(ctx context.Context, key, contentType string, ttl time.Duration) (string, error)
 }
 
 type S3Provider struct {
 	client    *s3.Client
+	presigner *s3.PresignClient
 	bucket    string
 	endpoint  string
 	publicURL string
@@ -61,6 +64,7 @@ func NewProvider(ctx context.Context, cfg *config.Config) (Provider, error) {
 
 		return &S3Provider{
 			client:    client,
+			presigner: s3.NewPresignClient(client),
 			bucket:    cfg.S3Bucket,
 			endpoint:  strings.TrimRight(cfg.S3Endpoint, "/"),
 			publicURL: cfg.S3PublicURL,
@@ -151,4 +155,47 @@ func (p *LocalProvider) Read(_ context.Context, key string) ([]byte, error) {
 		return nil, fmt.Errorf("invalid file key")
 	}
 	return os.ReadFile(filepath.Join(p.baseDir, clean))
+}
+
+func clampPresignTTL(ttl time.Duration) time.Duration {
+	if ttl < 5*time.Minute {
+		return 5 * time.Minute
+	}
+	if ttl > 15*time.Minute {
+		return 15 * time.Minute
+	}
+	return ttl
+}
+
+// PresignGet returns a short-lived (5–15 min) signed download URL for private S3 objects.
+func (p *S3Provider) PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	req, err := p.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(p.bucket),
+		Key:    aws.String(key),
+	}, s3.WithPresignExpires(clampPresignTTL(ttl)))
+	if err != nil {
+		return "", err
+	}
+	return req.URL, nil
+}
+
+// PresignPut returns a short-lived (5–15 min) signed upload URL for private S3 objects.
+func (p *S3Provider) PresignPut(ctx context.Context, key, contentType string, ttl time.Duration) (string, error) {
+	req, err := p.presigner.PresignPutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(p.bucket),
+		Key:         aws.String(key),
+		ContentType: aws.String(contentType),
+	}, s3.WithPresignExpires(clampPresignTTL(ttl)))
+	if err != nil {
+		return "", err
+	}
+	return req.URL, nil
+}
+
+func (p *LocalProvider) PresignGet(_ context.Context, key string, _ time.Duration) (string, error) {
+	return "/uploads/" + strings.TrimLeft(strings.ReplaceAll(key, "\\", "/"), "/"), nil
+}
+
+func (p *LocalProvider) PresignPut(_ context.Context, key, _ string, _ time.Duration) (string, error) {
+	return "/api/v1/storage/upload?key=" + strings.TrimLeft(strings.ReplaceAll(key, "\\", "/"), "/"), nil
 }

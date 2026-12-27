@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/daftar-fani/backend/internal/config"
+	"github.com/daftar-fani/backend/internal/license"
 	"github.com/daftar-fani/backend/internal/middleware"
 	"github.com/daftar-fani/backend/internal/models"
 	"github.com/daftar-fani/backend/internal/sms"
@@ -28,6 +29,7 @@ type DocumentHandler struct {
 	store      storage.Provider
 	sms        *sms.Service
 	messengers *MessengerHandler
+	license    *license.Validator
 }
 
 func NewDocumentHandler(db *gorm.DB, cfg *config.Config, store storage.Provider, smsSvc *sms.Service) *DocumentHandler {
@@ -36,6 +38,10 @@ func NewDocumentHandler(db *gorm.DB, cfg *config.Config, store storage.Provider,
 
 func (h *DocumentHandler) SetMessengerHandler(m *MessengerHandler) {
 	h.messengers = m
+}
+
+func (h *DocumentHandler) SetLicenseValidator(v *license.Validator) {
+	h.license = v
 }
 
 func buildStandardFileName(projectCode string, cat models.DocumentCategory, verNum int, ext string) string {
@@ -160,6 +166,12 @@ func (h *DocumentHandler) ListByProject(c *fiber.Ctx) error {
 }
 
 func (h *DocumentHandler) CreateDocument(c *fiber.Ctx) error {
+	if h.license != nil {
+		reqHost, fwdHost, trusted := middleware.ExtractVerifiedHost(c, h.cfg)
+		if _, err := h.license.Validate(reqHost, fwdHost, trusted); err != nil {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": err.Error(), "license_fail": true})
+		}
+	}
 	projectID, err := uuid.Parse(c.Params("id"))
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
@@ -518,6 +530,32 @@ func (h *DocumentHandler) UploadVersion(c *fiber.Ctx) error {
 		"version":             ver,
 		"document":            doc,
 		"queued_for_approval": needsManagerApproval,
+	})
+}
+
+// GetPresignedURL returns a short-lived (10-minute) signed S3 URL after verifying user auth and license.
+func (h *DocumentHandler) GetPresignedURL(c *fiber.Ctx) error {
+	if h.license != nil {
+		reqHost, fwdHost, trusted := middleware.ExtractVerifiedHost(c, h.cfg)
+		if _, err := h.license.Validate(reqHost, fwdHost, trusted); err != nil {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": err.Error(), "license_fail": true})
+		}
+	}
+	versionID, err := uuid.Parse(c.Params("versionId"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه نسخه نامعتبر است"})
+	}
+	var ver models.DrawingVersion
+	if err := h.db.First(&ver, "id = ?", versionID).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "فایل یافت نشد"})
+	}
+	url, err := h.store.PresignGet(c.Context(), ver.FileKey, 10*time.Minute)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در تولید لینک امن دانلود"})
+	}
+	return c.JSON(fiber.Map{
+		"url":                url,
+		"expires_in_seconds": 600,
 	})
 }
 

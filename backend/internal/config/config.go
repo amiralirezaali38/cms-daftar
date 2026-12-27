@@ -31,10 +31,14 @@ type Config struct {
 	S3ForcePath    bool
 	LocalUploadDir string
 
-	// License Online/Offline (Phase 6)
-	LicenseBypass    bool
-	LicenseServerURL string
-	LicensePublicKey string
+	// License Online/Offline (Ed25519 + Anti-Rollback)
+	LicenseBypass          bool
+	LicenseServerURL       string
+	LicensePublicKey       string
+	LicenseIntegritySecret string
+	AllowedDomain          string
+	TrustedProxy           bool
+	TrustedProxyCIDRs      []string
 
 	// SMS Pattern Provider (Phase 5)
 	SMSProvider string // mock | kavenegar | melipayamak | custom
@@ -100,9 +104,13 @@ func Load() *Config {
 		S3ForcePath:    s3ForcePath,
 		LocalUploadDir: getEnv("LOCAL_UPLOAD_DIR", "./uploads"),
 
-		LicenseBypass:    licenseBypass,
-		LicenseServerURL: strings.TrimRight(os.Getenv("LICENSE_SERVER_URL"), "/"),
-		LicensePublicKey: strings.TrimSpace(os.Getenv("LICENSE_OFFLINE_SECRET")),
+		LicenseBypass:          licenseBypass,
+		LicenseServerURL:       strings.TrimRight(os.Getenv("LICENSE_SERVER_URL"), "/"),
+		LicensePublicKey:       getEnv("LICENSE_PUBLIC_KEY", strings.TrimSpace(os.Getenv("LICENSE_OFFLINE_SECRET"))),
+		LicenseIntegritySecret: getEnv("LICENSE_INTEGRITY_SECRET", jwtSecret),
+		AllowedDomain:          strings.ToLower(strings.TrimSpace(os.Getenv("ALLOWED_DOMAIN"))),
+		TrustedProxy:           strings.EqualFold(getEnv("TRUSTED_PROXY", "false"), "true"),
+		TrustedProxyCIDRs:      splitCSV(os.Getenv("TRUSTED_PROXY_CIDRS")),
 
 		SMSProvider: strings.ToLower(getEnv("SMS_PROVIDER", "mock")),
 		SMSAPIKey:   strings.TrimSpace(os.Getenv("SMS_API_KEY")),
@@ -115,4 +123,14 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func splitCSV(raw string) []string {
+	out := make([]string, 0)
+	for _, p := range strings.Split(raw, ",") {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }

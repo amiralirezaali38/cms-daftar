@@ -7,10 +7,11 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-daftar_fani}
       POSTGRES_USER: ${POSTGRES_USER:-daftar}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-daftar_secret}
-    ports:
-      - "5432:5432"
+    expose:
+      - "5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/init-least-privilege.sql:/docker-entrypoint-initdb.d/01-least-privilege.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-daftar} -d ${POSTGRES_DB:-daftar_fani}"]
       interval: 5s
@@ -56,7 +57,12 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
       S3_REGION: ${S3_REGION:-ir-thr-at1}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
-      LICENSE_DEV_BYPASS: ${LICENSE_DEV_BYPASS:-true}
+      LICENSE_DEV_BYPASS: ${LICENSE_DEV_BYPASS:-false}
+      LICENSE_PUBLIC_KEY: ${LICENSE_PUBLIC_KEY:-}
+      LICENSE_SERVER_URL: ${LICENSE_SERVER_URL:-}
+      LICENSE_INTEGRITY_SECRET: ${LICENSE_INTEGRITY_SECRET:-}
+      ALLOWED_DOMAIN: ${ALLOWED_DOMAIN:-}
+      TRUSTED_PROXY: ${TRUSTED_PROXY:-true}
     ports:
       - "8080:8080"
 
