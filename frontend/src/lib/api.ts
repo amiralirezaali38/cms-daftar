@@ -220,6 +220,18 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
 
+  forgotPassword: (identifier: string) =>
+    request<{ ok: boolean; message: string; dev_code?: string }>("/api/v1/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ identifier }),
+    }),
+
+  resetPassword: (payload: { identifier: string; code: string; new_password: string }) =>
+    request<{ ok: boolean; message: string }>("/api/v1/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   logout: () =>
     request<{ message: string }>("/api/v1/auth/logout", {
       method: "POST",

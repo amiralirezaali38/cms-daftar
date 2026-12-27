@@ -854,6 +854,27 @@ type LicenseState struct {
 
 func (LicenseState) TableName() string { return "license_state" }
 
+// PasswordResetToken stores short-lived bcrypt-hashed 6-digit OTPs for admin/staff password recovery.
+type PasswordResetToken struct {
+	ID        uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	UserID    uuid.UUID  `gorm:"type:uuid;not null;index" json:"user_id"`
+	Phone     string     `gorm:"size:32" json:"phone"`
+	CodeHash  string     `gorm:"type:text;not null" json:"-"`
+	Attempts  int        `gorm:"not null;default:0" json:"attempts"`
+	ExpiresAt time.Time  `gorm:"not null;index" json:"expires_at"`
+	UsedAt    *time.Time `json:"used_at"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+func (p *PasswordResetToken) BeforeCreate(tx *gorm.DB) error {
+	if p.ID == uuid.Nil {
+		p.ID = uuid.New()
+	}
+	return nil
+}
+
+func (PasswordResetToken) TableName() string { return "password_reset_tokens" }
+
 func AutoMigrate(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&Setting{},
@@ -861,6 +882,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&AuditLog{},
 		&License{},
 		&LicenseState{},
+		&PasswordResetToken{},
 		&WorkflowTemplate{},
 		&WorkflowTemplateStep{},
 		&Project{},

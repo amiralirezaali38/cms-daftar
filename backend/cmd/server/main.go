@@ -79,7 +79,7 @@ func main() {
 
 	healthHandler := handlers.NewHealthHandler(db)
 	setupHandler := handlers.NewSetupHandler(db, cfg)
-	authHandler := handlers.NewAuthHandler(db, cfg, licenseValidator)
+	authHandler := handlers.NewAuthHandler(db, cfg, licenseValidator, smsSvc)
 	settingsHandler := handlers.NewSettingsHandler(db, store, cfg, licenseValidator)
 	storageHandler := handlers.NewStorageHandler(store)
 	templateHandler := handlers.NewTemplateHandler(db)
@@ -123,6 +123,8 @@ func main() {
 	api.Post("/setup/initialize", authLimiter, setupHandler.Initialize)
 
 	api.Post("/auth/login", authLimiter, authHandler.Login)
+	api.Post("/auth/forgot-password", authLimiter, authHandler.ForgotPassword)
+	api.Post("/auth/reset-password", authLimiter, authHandler.ResetPassword)
 	api.Post("/auth/logout", authHandler.Logout)
 	api.Get("/auth/me", middleware.AuthRequired(cfg), authHandler.Me)
 
