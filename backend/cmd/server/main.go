@@ -258,6 +258,9 @@ func main() {
 	// Independent Messenger Add-ons (Telegram, Eitaa, WhatsApp)
 	protected.Post("/messengers/send", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), messengerHandler.Send)
 	protected.Post("/messengers/test", middleware.RequireRole(models.RoleOwner), messengerHandler.TestConnection)
+	protected.Get("/projects/messengers/all", messengerHandler.GetAllProjectMessengers)
+	protected.Get("/projects/:id/messengers", messengerHandler.GetProjectMessengers)
+	protected.Put("/projects/:id/messengers", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), messengerHandler.UpdateProjectMessengers)
 
 	log.Printf("Daftar-Fani API listening on :%s (env=%s, storage=%s)", cfg.Port, cfg.AppEnv, cfg.StorageDriver)
 	if err := app.Listen(":" + cfg.Port); err != nil {

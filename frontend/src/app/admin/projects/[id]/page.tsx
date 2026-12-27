@@ -25,6 +25,7 @@ import {
   type FinanceSummary,
   type OwnerRole,
   type Project,
+  type ProjectMessengerPrefs,
   type ProjectStep,
   type StepStatus,
 } from "@/lib/api";
@@ -72,6 +73,11 @@ export default function ProjectDetailPage() {
   const [copiedLobby, setCopiedLobby] = useState(false);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [financeData, setFinanceData] = useState<FinanceSummary | null>(null);
+  const [projectMessengers, setProjectMessengers] = useState<ProjectMessengerPrefs>({
+    telegram: false,
+    eitaa: false,
+    whatsapp: false,
+  });
   const [officeMeta, setOfficeMeta] = useState({
     name: "دفتر فنی و مهندسی",
     logo: "",
@@ -81,8 +87,13 @@ export default function ProjectDetailPage() {
   });
 
   useEffect(() => {
-    Promise.all([api.getSettings(), api.me(), api.getProjectFinance(projectId)])
-      .then(([sRes, meRes, fRes]) => {
+    Promise.all([
+      api.getSettings(),
+      api.me(),
+      api.getProjectFinance(projectId),
+      api.getProjectMessengers(projectId),
+    ])
+      .then(([sRes, meRes, fRes, mRes]) => {
         const s = sRes.settings || {};
         setOfficeMeta({
           name: String(s["office.name"] || "دفتر فنی و مهندسی"),
@@ -92,9 +103,21 @@ export default function ProjectDetailPage() {
           engineerName: String(meRes.user?.name || ""),
         });
         setFinanceData(fRes);
+        setProjectMessengers(mRes);
       })
       .catch(() => {});
   }, [projectId]);
+
+  const toggleProjectMessenger = async (key: keyof ProjectMessengerPrefs) => {
+    const next = { ...projectMessengers, [key]: !projectMessengers[key] };
+    setProjectMessengers(next);
+    try {
+      await api.updateProjectMessengers(projectId, next);
+      setNotice("کانال ارسال پیام‌رسان این پروژه بروزرسانی شد.");
+    } catch {
+      setError("خطا در ذخیره تنظیمات پیام‌رسان پروژه");
+    }
+  };
 
   // Add step form
   const [showAddStep, setShowAddStep] = useState(false);
@@ -455,6 +478,29 @@ export default function ProjectDetailPage() {
                       <MessageCircle className="w-3.5 h-3.5" />
                       <span>ارسال در واتساپ</span>
                     </a>
+                  </div>
+                  <div className="pt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="text-slate-600 font-semibold">کانال‌های ارسال این پروژه:</span>
+                    {(
+                      [
+                        { key: "telegram", label: "تلگرام", onCls: "bg-sky-600 text-white border-sky-600" },
+                        { key: "eitaa", label: "ایتا", onCls: "bg-orange-500 text-white border-orange-500" },
+                        { key: "whatsapp", label: "واتساپ", onCls: "bg-green-600 text-white border-green-600" },
+                      ] as const
+                    ).map((ch) => (
+                      <button
+                        key={ch.key}
+                        type="button"
+                        onClick={() => toggleProjectMessenger(ch.key)}
+                        className={`px-2.5 py-0.5 rounded-full border font-bold transition cursor-pointer ${
+                          projectMessengers[ch.key]
+                            ? ch.onCls
+                            : "bg-white text-slate-500 border-slate-300 hover:bg-slate-50"
+                        }`}
+                      >
+                        {projectMessengers[ch.key] ? `✓ ${ch.label}` : ch.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>

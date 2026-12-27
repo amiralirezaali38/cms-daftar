@@ -814,7 +814,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ channel }),
     }),
+  getProjectMessengers: (projectId: string) =>
+    request<ProjectMessengerPrefs>(`/api/v1/projects/${projectId}/messengers`),
+  updateProjectMessengers: (projectId: string, prefs: ProjectMessengerPrefs) =>
+    request<ProjectMessengerPrefs>(`/api/v1/projects/${projectId}/messengers`, {
+      method: "PUT",
+      body: JSON.stringify(prefs),
+    }),
+  getAllProjectMessengers: () =>
+    request<{ defaults: ProjectMessengerPrefs; projects: Record<string, ProjectMessengerPrefs> }>(
+      "/api/v1/projects/messengers/all"
+    ),
 };
+
+export interface ProjectMessengerPrefs {
+  telegram: boolean;
+  eitaa: boolean;
+  whatsapp: boolean;
+}
 
 export interface ProjectContract {
   id: string;

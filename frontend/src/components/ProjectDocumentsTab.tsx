@@ -36,17 +36,16 @@ export default function ProjectDocumentsTab({
 
   useEffect(() => {
     api
-      .getSettings()
+      .getProjectMessengers(projectId)
       .then((res) => {
-        const s = res.settings || {};
         setMessengers({
-          telegram: Boolean(s["modules.telegram"]),
-          eitaa: Boolean(s["modules.eitaa"]),
-          whatsapp: Boolean(s["modules.whatsapp"]),
+          telegram: Boolean(res.telegram),
+          eitaa: Boolean(res.eitaa),
+          whatsapp: Boolean(res.whatsapp),
         });
       })
       .catch(() => {});
-  }, []);
+  }, [projectId]);
 
   const handleSendMessenger = async (versionId: string, channel: "TELEGRAM" | "EITAA" | "WHATSAPP") => {
     setSendingMsgKey(`${versionId}-${channel}`);

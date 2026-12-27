@@ -551,3 +551,84 @@ func (h *MessengerHandler) saveInboundClientFile(c *fiber.Ctx, projectID uuid.UU
 		}).Error
 	})
 }
+
+func (h *MessengerHandler) resolveProjectMessengers(projectID string) fiber.Map {
+	res := fiber.Map{
+		"telegram": getSettingBool(h.db, "modules.telegram", false),
+		"eitaa":    getSettingBool(h.db, "modules.eitaa", false),
+		"whatsapp": getSettingBool(h.db, "modules.whatsapp", false),
+	}
+	var s models.Setting
+	if err := h.db.Where("key = ?", "project.messengers."+projectID).First(&s).Error; err == nil {
+		if v, ok := s.Value["telegram"].(bool); ok {
+			res["telegram"] = v
+		}
+		if v, ok := s.Value["eitaa"].(bool); ok {
+			res["eitaa"] = v
+		}
+		if v, ok := s.Value["whatsapp"].(bool); ok {
+			res["whatsapp"] = v
+		}
+	}
+	return res
+}
+
+func (h *MessengerHandler) GetProjectMessengers(c *fiber.Ctx) error {
+	pid := c.Params("id")
+	if _, err := uuid.Parse(pid); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+	return c.JSON(h.resolveProjectMessengers(pid))
+}
+
+func (h *MessengerHandler) UpdateProjectMessengers(c *fiber.Ctx) error {
+	pid := c.Params("id")
+	if _, err := uuid.Parse(pid); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه پروژه نامعتبر است"})
+	}
+	var body struct {
+		Telegram bool `json:"telegram"`
+		Eitaa    bool `json:"eitaa"`
+		WhatsApp bool `json:"whatsapp"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "فرمت اطلاعات نامعتبر است"})
+	}
+	s := models.Setting{
+		Key: "project.messengers." + pid,
+		Value: models.JSONB{
+			"telegram": body.Telegram,
+			"eitaa":    body.Eitaa,
+			"whatsapp": body.WhatsApp,
+		},
+	}
+	if err := h.db.Save(&s).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ذخیره تنظیمات پیام‌رسان پروژه"})
+	}
+	return c.JSON(fiber.Map{
+		"telegram": body.Telegram,
+		"eitaa":    body.Eitaa,
+		"whatsapp": body.WhatsApp,
+	})
+}
+
+func (h *MessengerHandler) GetAllProjectMessengers(c *fiber.Ctx) error {
+	var rows []models.Setting
+	_ = h.db.Where("key LIKE ?", "project.messengers.%").Find(&rows).Error
+	out := make(map[string]fiber.Map)
+	for _, r := range rows {
+		pid := strings.TrimPrefix(r.Key, "project.messengers.")
+		tg, _ := r.Value["telegram"].(bool)
+		ei, _ := r.Value["eitaa"].(bool)
+		wa, _ := r.Value["whatsapp"].(bool)
+		out[pid] = fiber.Map{"telegram": tg, "eitaa": ei, "whatsapp": wa}
+	}
+	return c.JSON(fiber.Map{
+		"defaults": fiber.Map{
+			"telegram": getSettingBool(h.db, "modules.telegram", false),
+			"eitaa":    getSettingBool(h.db, "modules.eitaa", false),
+			"whatsapp": getSettingBool(h.db, "modules.whatsapp", false),
+		},
+		"projects": out,
+	})
+}
