@@ -326,7 +326,7 @@ func main() {
 		// Sample Draft Approval item
 		if i < 3 {
 			_ = db.Create(&models.DraftApprovalItem{
-				ProjectID:         p.ID,
+				ProjectID:         &p.ID,
 				SubmittedByUserID: &team[2].ID,
 				ItemType:          "DOCUMENT_VERSION",
 				Status:            "PENDING",

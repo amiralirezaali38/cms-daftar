@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
 	"github.com/daftar-fani/backend/internal/middleware"
 	"github.com/daftar-fani/backend/internal/models"
+	"github.com/daftar-fani/backend/internal/sms"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -13,11 +15,12 @@ import (
 )
 
 type TeamHandler struct {
-	db *gorm.DB
+	db  *gorm.DB
+	sms *sms.Service
 }
 
-func NewTeamHandler(db *gorm.DB) *TeamHandler {
-	return &TeamHandler{db: db}
+func NewTeamHandler(db *gorm.DB, smsSvc *sms.Service) *TeamHandler {
+	return &TeamHandler{db: db, sms: smsSvc}
 }
 
 func (h *TeamHandler) ListUsers(c *fiber.Ctx) error {
@@ -59,7 +62,7 @@ func (h *TeamHandler) CreateUser(c *fiber.Ctx) error {
 	user := models.User{
 		Name:         body.Name,
 		Username:     body.Username,
-		Phone:        strings.TrimSpace(body.Phone),
+		Phone:        normalizeIranPhone(body.Phone),
 		PasswordHash: string(hash),
 		Role:         body.Role,
 		LicenseNo:    strings.TrimSpace(body.LicenseNo),
@@ -126,7 +129,7 @@ func (h *TeamHandler) UpdateUser(c *fiber.Ctx) error {
 		user.Name = strings.TrimSpace(*body.Name)
 	}
 	if body.Phone != nil {
-		user.Phone = strings.TrimSpace(*body.Phone)
+		user.Phone = normalizeIranPhone(*body.Phone)
 	}
 	if body.LicenseNo != nil {
 		user.LicenseNo = strings.TrimSpace(*body.LicenseNo)
@@ -228,9 +231,25 @@ func (h *TeamHandler) ApproveDraft(c *fiber.Ctx) error {
 				}
 			}
 		}
-		if item.ItemType == "STEP_UPDATE" && item.StepID != nil {
+		if item.ItemType == "PROJECT_CREATE" {
+			rawBytes, _ := json.Marshal(item.PayloadJSON)
+			var req CreateProjectRequest
+			if err := json.Unmarshal(rawBytes, &req); err != nil {
+				return err
+			}
+			ph := NewProjectHandler(tx, h.sms)
+			created, err := ph.createProjectInTx(tx, req, reviewer, middleware.GetRealIP(c))
+			if err != nil {
+				return err
+			}
+			item.ProjectID = &created.ID
+			if err := tx.Save(&item).Error; err != nil {
+				return err
+			}
+		}
+		if item.ItemType == "STEP_UPDATE" && item.StepID != nil && item.ProjectID != nil {
 			var step models.ProjectStep
-			if err := tx.First(&step, "id = ? AND project_id = ?", *item.StepID, item.ProjectID).Error; err == nil {
+			if err := tx.First(&step, "id = ? AND project_id = ?", *item.StepID, *item.ProjectID).Error; err == nil {
 				if rawSt, ok := item.PayloadJSON["requested_status"].(string); ok && rawSt != "" {
 					step.Status = models.StepStatus(rawSt)
 					if step.Status == models.StepStatusCompleted {
@@ -243,7 +262,7 @@ func (h *TeamHandler) ApproveDraft(c *fiber.Ctx) error {
 				if err := tx.Save(&step).Error; err != nil {
 					return err
 				}
-				if err := recalculateProject(tx, item.ProjectID); err != nil {
+				if err := recalculateProject(tx, *item.ProjectID); err != nil {
 					return err
 				}
 			}

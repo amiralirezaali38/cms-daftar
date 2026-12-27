@@ -37,6 +37,7 @@ const SERVICE_OPTIONS: { value: NezamServiceType; label: string }[] = [
 export default function AdminPricingPage() {
   const router = useRouter();
   const [tariff, setTariff] = useState<NezamTariffTable>(DEFAULT_NEZAM_TARIFF);
+  const [userRole, setUserRole] = useState<string>("OWNER");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showTable, setShowTable] = useState(true);
@@ -57,14 +58,16 @@ export default function AdminPricingPage() {
   const [includeVAT, setIncludeVAT] = useState(false);
 
   useEffect(() => {
-    api
-      .getSettings()
-      .then((res) => {
+    Promise.all([api.getSettings(), api.me()])
+      .then(([res, meRes]) => {
         const saved = res.settings?.["pricing.nezam_tariff"] as Partial<NezamTariffTable> | undefined;
         if (saved) setTariff(mergeNezamTariff(saved));
+        if (meRes.user?.role) setUserRole(meRes.user.role);
       })
       .finally(() => setLoading(false));
   }, []);
+
+  const canEditTariff = userRole === "OWNER";
 
   const calc = useMemo(
     () =>
@@ -408,25 +411,31 @@ export default function AdminPricingPage() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleResetOfficial}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>بازگردانی به تعرفه رسمی ۱۴۰۵/۰۵/۲۴</span>
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleSaveTariff}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                <span>{saving ? "در حال ذخیره..." : "ذخیره تعرفه‌های ویرایش‌شده"}</span>
-              </button>
-            </div>
+            {canEditTariff ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleResetOfficial}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>بازگردانی به تعرفه رسمی ۱۴۰۵/۰۵/۲۴</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleSaveTariff}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{saving ? "در حال ذخیره..." : "ذخیره تعرفه‌های ویرایش‌شده"}</span>
+                </button>
+              </div>
+            ) : (
+              <span className="text-[11px] font-semibold px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600">
+                فقط‌خواندنی (ویرایش تعرفه فقط برای مدیر)
+              </span>
+            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -457,30 +466,38 @@ export default function AdminPricingPage() {
                       </td>
                       {(["arch", "civil", "elec", "mech"] as const).map((field) => (
                         <td key={field} className="p-1.5 text-center">
-                          <input
-                            type="number"
-                            dir="ltr"
-                            value={row[field]}
-                            onChange={(e) =>
-                              updateRate(tableTab, meta.key, field, Number(e.target.value) || 0)
-                            }
-                            className="w-28 rounded-lg border border-slate-200 px-2 py-1.5 text-center font-bold text-slate-800 bg-white"
-                          />
+                          {canEditTariff ? (
+                            <input
+                              type="number"
+                              dir="ltr"
+                              value={row[field]}
+                              onChange={(e) =>
+                                updateRate(tableTab, meta.key, field, Number(e.target.value) || 0)
+                              }
+                              className="w-28 rounded-lg border border-slate-200 px-2 py-1.5 text-center font-bold text-slate-800 bg-white"
+                            />
+                          ) : (
+                            <span className="font-bold text-slate-700">{row[field].toLocaleString("fa-IR")}</span>
+                          )}
                         </td>
                       ))}
                       <td className="p-2.5 text-center font-extrabold text-emerald-700 whitespace-nowrap">
                         {getTierSumRial(row).toLocaleString("fa-IR")}
                       </td>
                       <td className="p-1.5 text-center">
-                        <input
-                          type="number"
-                          dir="ltr"
-                          value={row.coord}
-                          onChange={(e) =>
-                            updateRate(tableTab, meta.key, "coord", Number(e.target.value) || 0)
-                          }
-                          className="w-24 rounded-lg border border-amber-200 px-2 py-1.5 text-center font-bold text-amber-800 bg-white"
-                        />
+                        {canEditTariff ? (
+                          <input
+                            type="number"
+                            dir="ltr"
+                            value={row.coord}
+                            onChange={(e) =>
+                              updateRate(tableTab, meta.key, "coord", Number(e.target.value) || 0)
+                            }
+                            className="w-24 rounded-lg border border-amber-200 px-2 py-1.5 text-center font-bold text-amber-800 bg-white"
+                          />
+                        ) : (
+                          <span className="font-bold text-amber-800">{row.coord.toLocaleString("fa-IR")}</span>
+                        )}
                       </td>
                     </tr>
                   );

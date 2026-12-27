@@ -375,19 +375,87 @@ func (h *ProjectHandler) Create(c *fiber.Ctx) error {
 		req.UsageType = "مسکونی"
 	}
 
+	// Secretary & Intern project creation MUST be approved by OWNER or TECH_PARTNER before going live / sending SMS
+	callerRole, _ := c.Locals(middleware.UserRoleContextKey).(models.UserRole)
+	if callerRole == models.RoleSecretary || callerRole == models.RoleIntern {
+		draft := models.DraftApprovalItem{
+			SubmittedByUserID: middleware.GetUserUUID(c),
+			ItemType:          "PROJECT_CREATE",
+			Status:            "PENDING",
+			PayloadJSON: models.JSONB{
+				"title":              req.Title,
+				"client_name":        req.ClientName,
+				"client_national_id": strings.TrimSpace(req.ClientNationalID),
+				"client_phone":       strings.TrimSpace(req.ClientPhone),
+				"address":            strings.TrimSpace(req.Address),
+				"area_sqm":           req.AreaSqm,
+				"floors":             req.Floors,
+				"usage_type":         req.UsageType,
+				"template_id":        req.TemplateID,
+				"priority":           string(req.Priority),
+				"due_date":           req.DueDate,
+				"contract_amount":    req.ContractAmount,
+			},
+		}
+		if err := h.db.Create(&draft).Error; err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ثبت پیش‌نویس پروژه"})
+		}
+		_ = h.db.Create(&models.AuditLog{
+			UserID:     middleware.GetUserUUID(c),
+			IP:         middleware.GetRealIP(c),
+			Action:     "PROJECT_CREATE_DRAFT_SUBMITTED",
+			EntityType: "draft_approval_item",
+			EntityID:   draft.ID.String(),
+			MetaJSON:   models.JSONB{"title": req.Title, "client_name": req.ClientName},
+		}).Error
+		return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
+			"queued_for_approval": true,
+			"message":             "درخواست تعریف پروژه برای تایید مهندس یا همکار فنی در کارتابل پیش‌نویس‌ها ثبت شد (تا زمان تایید، پیامکی ارسال نمی‌شود).",
+			"draft":               draft,
+		})
+	}
+
+	var project *models.Project
+	err := h.db.Transaction(func(tx *gorm.DB) error {
+		var txErr error
+		project, txErr = h.createProjectInTx(tx, req, middleware.GetUserUUID(c), middleware.GetRealIP(c))
+		return txErr
+	})
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	_ = h.db.Preload("Steps", func(db *gorm.DB) *gorm.DB {
+		return db.Order("order_index ASC, created_at ASC")
+	}).First(project, "id = ?", project.ID).Error
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"project": project})
+}
+
+func (h *ProjectHandler) createProjectInTx(tx *gorm.DB, req CreateProjectRequest, userID *uuid.UUID, ip string) (*models.Project, error) {
+	if req.Priority != models.PriorityVIP {
+		req.Priority = models.PriorityNormal
+	}
+	if req.Floors <= 0 {
+		req.Floors = 1
+	}
+	if strings.TrimSpace(req.UsageType) == "" {
+		req.UsageType = "مسکونی"
+	}
+
 	var tplID *uuid.UUID
 	var tplSteps []models.WorkflowTemplateStep
 	totalEstimatedDays := 0
 	if strings.TrimSpace(req.TemplateID) != "" {
 		parsed, err := uuid.Parse(req.TemplateID)
 		if err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "شناسه قالب نامعتبر است"})
+			return nil, fmt.Errorf("شناسه قالب نامعتبر است")
 		}
 		var tpl models.WorkflowTemplate
-		if err := h.db.Preload("Steps", func(db *gorm.DB) *gorm.DB {
+		if err := tx.Preload("Steps", func(db *gorm.DB) *gorm.DB {
 			return db.Order("order_index ASC, created_at ASC")
 		}).First(&tpl, "id = ?", parsed).Error; err != nil {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "قالب انتخاب‌شده یافت نشد"})
+			return nil, fmt.Errorf("قالب انتخاب‌شده یافت نشد")
 		}
 		tplID = &tpl.ID
 		tplSteps = tpl.Steps
@@ -409,7 +477,7 @@ func (h *ProjectHandler) Create(c *fiber.Ctx) error {
 	}
 
 	var maxOrder int
-	_ = h.db.Model(&models.Project{}).Select("COALESCE(MAX(manual_order), 0)").Scan(&maxOrder).Error
+	_ = tx.Model(&models.Project{}).Select("COALESCE(MAX(manual_order), 0)").Scan(&maxOrder).Error
 
 	project := models.Project{
 		Code:             h.generateProjectCode(),
@@ -431,73 +499,65 @@ func (h *ProjectHandler) Create(c *fiber.Ctx) error {
 		AccessToken:      generateAccessToken(),
 	}
 
-	err := h.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&project).Error; err != nil {
-			return err
-		}
-
-		if req.ContractAmount > 0 {
-			_ = tx.Create(&models.ProjectContract{
-				ProjectID:   project.ID,
-				TotalAmount: req.ContractAmount,
-				Currency:    "تومان",
-				Notes:       fmt.Sprintf("تعرفه ثبت‌شده هنگام ایجاد پروژه (%s)", project.UsageType),
-			}).Error
-		}
-
-		if len(tplSteps) > 0 {
-			steps := make([]models.ProjectStep, 0, len(tplSteps))
-			cursor := time.Now()
-			for i, ts := range tplSteps {
-				stepStatus := models.StepStatusPending
-				if i == 0 {
-					stepStatus = models.StepStatusInProgress
-				}
-				stepDue := cursor.AddDate(0, 0, ts.EstimatedDays)
-				if !ts.IsParallel {
-					cursor = stepDue
-				}
-				steps = append(steps, models.ProjectStep{
-					ProjectID:              project.ID,
-					Title:                  ts.Title,
-					Description:            ts.Description,
-					OrderIndex:             ts.OrderIndex,
-					WeightPercent:          ts.WeightPercent,
-					EstimatedDays:          ts.EstimatedDays,
-					IsParallel:             ts.IsParallel,
-					Status:                 stepStatus,
-					BallInCourt:            ts.DefaultOwnerRole,
-					RequiresClientApproval: ts.RequiresClientApproval,
-					RequiresFile:           ts.RequiresFile,
-					DueDate:                &stepDue,
-				})
-			}
-			if err := tx.Create(&steps).Error; err != nil {
-				return err
-			}
-			if err := recalculateProject(tx, project.ID); err != nil {
-				return err
-			}
-		}
-
-		return tx.Create(&models.AuditLog{
-			UserID:     middleware.GetUserUUID(c),
-			IP:         middleware.GetRealIP(c),
-			Action:     "PROJECT_CREATED",
-			EntityType: "project",
-			EntityID:   project.ID.String(),
-			MetaJSON:   models.JSONB{"code": project.Code, "title": project.Title},
-		}).Error
-	})
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ایجاد پروژه"})
+	if err := tx.Create(&project).Error; err != nil {
+		return nil, err
 	}
 
-	_ = h.db.Preload("Steps", func(db *gorm.DB) *gorm.DB {
-		return db.Order("order_index ASC, created_at ASC")
-	}).First(&project, "id = ?", project.ID).Error
+	if req.ContractAmount > 0 {
+		_ = tx.Create(&models.ProjectContract{
+			ProjectID:   project.ID,
+			TotalAmount: req.ContractAmount,
+			Currency:    "تومان",
+			Notes:       fmt.Sprintf("تعرفه ثبت‌شده هنگام ایجاد پروژه (%s)", project.UsageType),
+		}).Error
+	}
 
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"project": project})
+	if len(tplSteps) > 0 {
+		steps := make([]models.ProjectStep, 0, len(tplSteps))
+		cursor := time.Now()
+		for i, ts := range tplSteps {
+			stepStatus := models.StepStatusPending
+			if i == 0 {
+				stepStatus = models.StepStatusInProgress
+			}
+			stepDue := cursor.AddDate(0, 0, ts.EstimatedDays)
+			if !ts.IsParallel {
+				cursor = stepDue
+			}
+			steps = append(steps, models.ProjectStep{
+				ProjectID:              project.ID,
+				Title:                  ts.Title,
+				Description:            ts.Description,
+				OrderIndex:             ts.OrderIndex,
+				WeightPercent:          ts.WeightPercent,
+				EstimatedDays:          ts.EstimatedDays,
+				IsParallel:             ts.IsParallel,
+				Status:                 stepStatus,
+				BallInCourt:            ts.DefaultOwnerRole,
+				RequiresClientApproval: ts.RequiresClientApproval,
+				RequiresFile:           ts.RequiresFile,
+				DueDate:                &stepDue,
+			})
+		}
+		if err := tx.Create(&steps).Error; err != nil {
+			return nil, err
+		}
+		if err := recalculateProject(tx, project.ID); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tx.Create(&models.AuditLog{
+		UserID:     userID,
+		IP:         ip,
+		Action:     "PROJECT_CREATED",
+		EntityType: "project",
+		EntityID:   project.ID.String(),
+		MetaJSON:   models.JSONB{"code": project.Code, "title": project.Title},
+	}).Error; err != nil {
+		return nil, err
+	}
+	return &project, nil
 }
 
 func (h *ProjectHandler) Get(c *fiber.Ctx) error {
@@ -706,7 +766,7 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 	if (callerRole == models.RoleIntern || callerRole == models.RoleSecretary) &&
 		body.Status != nil && (*body.Status == models.StepStatusCompleted || *body.Status == models.StepStatusSkipped) {
 		draft := models.DraftApprovalItem{
-			ProjectID:         projectID,
+			ProjectID:         &projectID,
 			StepID:            &step.ID,
 			SubmittedByUserID: middleware.GetUserUUID(c),
 			ItemType:          "STEP_UPDATE",

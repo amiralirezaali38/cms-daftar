@@ -285,7 +285,7 @@ func (h *DocumentHandler) CreateDocument(c *fiber.Ctx) error {
 		}
 		if needsManagerApproval {
 			return tx.Create(&models.DraftApprovalItem{
-				ProjectID:         projectID,
+				ProjectID:         &projectID,
 				StepID:            stepID,
 				DocumentID:        &doc.ID,
 				SubmittedByUserID: userID,
@@ -444,8 +444,9 @@ func (h *DocumentHandler) UploadVersion(c *fiber.Ctx) error {
 			return err
 		}
 		if needsManagerApproval {
+			pid := doc.ProjectID
 			return tx.Create(&models.DraftApprovalItem{
-				ProjectID:         doc.ProjectID,
+				ProjectID:         &pid,
 				StepID:            doc.StepID,
 				DocumentID:        &doc.ID,
 				SubmittedByUserID: middleware.GetUserUUID(c),

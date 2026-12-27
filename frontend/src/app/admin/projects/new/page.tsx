@@ -22,6 +22,7 @@ export default function NewProjectPage() {
   const [loadingTemplates, setLoadingTemplates] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [queuedNotice, setQueuedNotice] = useState<string | null>(null);
 
   const [title, setTitle] = useState("");
   const [clientName, setClientName] = useState("");
@@ -144,8 +145,9 @@ export default function NewProjectPage() {
     }
 
     setSubmitting(true);
+    setQueuedNotice(null);
     try {
-      const res = await api.createProject({
+      const res = (await api.createProject({
         title: title.trim(),
         client_name: clientName.trim(),
         client_national_id: clientNationalId.trim(),
@@ -158,8 +160,18 @@ export default function NewProjectPage() {
         due_date: dueDate || undefined,
         template_id: templateId || undefined,
         contract_amount: finalAmount,
-      } as Parameters<typeof api.createProject>[0]);
-      router.replace(`/admin/projects/${res.project.id}`);
+      } as Parameters<typeof api.createProject>[0])) as { project?: { id: string }; queued_for_approval?: boolean; message?: string };
+      if (res.queued_for_approval) {
+        setQueuedNotice(
+          res.message ||
+            "درخواست تعریف پروژه برای تایید مهندس یا همکار فنی در کارتابل پیش‌نویس‌ها ثبت شد (تا زمان تایید، پیامکی برای کارفرما ارسال نمی‌شود)."
+        );
+        setSubmitting(false);
+        return;
+      }
+      if (res.project?.id) {
+        router.replace(`/admin/projects/${res.project.id}`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "خطا در ثبت پروژه جدید");
       setSubmitting(false);
@@ -177,6 +189,13 @@ export default function NewProjectPage() {
           <span>بازگشت به لیست پروژه‌ها</span>
         </Link>
       </div>
+
+      {queuedNotice && (
+        <div className="flex items-center gap-2 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold">
+          <CheckCircle2 className="w-5 h-5 shrink-0" />
+          <span>{queuedNotice}</span>
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">

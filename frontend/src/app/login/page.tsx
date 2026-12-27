@@ -161,7 +161,7 @@ function LoginFormContent() {
           <form onSubmit={handleLogin} className="space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="login-username" className="block text-sm font-medium text-slate-700">
-                نام کاربری
+                نام کاربری یا شماره موبایل
               </label>
               <input
                 id="login-username"
@@ -176,7 +176,7 @@ function LoginFormContent() {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-left"
-                placeholder="admin"
+                placeholder="admin یا 09123456789"
               />
             </div>
 

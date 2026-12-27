@@ -662,7 +662,7 @@ func (PartnerAssignment) TableName() string { return "partner_assignments" }
 
 type DraftApprovalItem struct {
 	ID                uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
-	ProjectID         uuid.UUID  `gorm:"type:uuid;index;not null" json:"project_id"`
+	ProjectID         *uuid.UUID `gorm:"type:uuid;index" json:"project_id"`
 	StepID            *uuid.UUID `gorm:"type:uuid" json:"step_id"`
 	DocumentID        *uuid.UUID `gorm:"type:uuid" json:"document_id"`
 	AssignmentID      *uuid.UUID `gorm:"type:uuid" json:"assignment_id"`

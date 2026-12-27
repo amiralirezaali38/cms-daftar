@@ -194,7 +194,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       label: "امور مالی و اقساط",
       icon: Wallet,
       visible: Boolean(settings["modules.finance"]),
-      allowedRoles: ["OWNER", "SECRETARY"],
+      allowedRoles: ["OWNER", "TECH_PARTNER"],
     },
     {
       href: "/admin/partners",
@@ -268,14 +268,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { prefix: "/admin/settings", allowed: ["OWNER"] },
     { prefix: "/admin/license", allowed: ["OWNER"] },
     { prefix: "/admin/stamps", allowed: ["OWNER"] },
-    { prefix: "/admin/finance", allowed: ["OWNER", "SECRETARY"] },
+    { prefix: "/admin/finance", allowed: ["OWNER", "TECH_PARTNER"] },
     { prefix: "/admin/reports", allowed: ["OWNER", "TECH_PARTNER"] },
     { prefix: "/admin/templates", allowed: ["OWNER", "TECH_PARTNER"] },
     { prefix: "/admin/sms", allowed: ["OWNER", "TECH_PARTNER"] },
     { prefix: "/admin/partners", allowed: ["OWNER", "TECH_PARTNER", "SECRETARY"] },
     { prefix: "/admin/portfolio", allowed: ["OWNER", "TECH_PARTNER", "SECRETARY"] },
     { prefix: "/admin/leads", allowed: ["OWNER", "TECH_PARTNER", "SECRETARY"] },
-    { prefix: "/admin/projects/new", allowed: ["OWNER", "TECH_PARTNER", "SECRETARY"] },
+    { prefix: "/admin/projects/new", allowed: ["OWNER", "TECH_PARTNER", "SECRETARY", "INTERN"] },
   ];
   const matchedGuard = ROLE_ROUTE_GUARDS.find((g) => pathname.startsWith(g.prefix));
   const isAccessDenied = Boolean(matchedGuard && !matchedGuard.allowed.includes(role));

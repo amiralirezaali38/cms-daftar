@@ -669,8 +669,9 @@ func (h *PartnerHandler) UploadPartnerOutput(c *fiber.Ctx) error {
 		_ = tx.Model(&models.DraftApprovalItem{}).
 			Where("assignment_id = ? AND status = ?", a.ID, "PENDING").
 			Updates(map[string]any{"status": "REJECTED", "reviewer_note": "جایگزین‌شده با ارسال جدید همکار", "reviewed_at": now}).Error
+		pid := a.ProjectID
 		draft := models.DraftApprovalItem{
-			ProjectID:    a.ProjectID,
+			ProjectID:    &pid,
 			AssignmentID: &a.ID,
 			ItemType:     "PARTNER_OUTPUT",
 			Status:       "PENDING",

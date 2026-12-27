@@ -49,8 +49,8 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 		})
 	}
 
-	var user models.User
-	if err := h.db.Where("username = ?", username).First(&user).Error; err != nil {
+	user, err := h.findUserByIdentifier(username)
+	if err != nil {
 		_ = h.db.Create(&models.AuditLog{
 			IP:         middleware.GetRealIP(c),
 			Action:     "LOGIN_FAILED",
@@ -59,7 +59,7 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 			MetaJSON:   models.JSONB{"reason": "user_not_found"},
 		}).Error
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
-			"error": "نام کاربری یا رمز عبور اشتباه است",
+			"error": "نام کاربری/شماره موبایل یا رمز عبور اشتباه است",
 		})
 	}
 
@@ -88,7 +88,7 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 		}
 	}
 
-	token, expiresAt, err := middleware.GenerateJWT(h.cfg, &user)
+	token, expiresAt, err := middleware.GenerateJWT(h.cfg, user)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "خطا در صدور توکن ورود",
