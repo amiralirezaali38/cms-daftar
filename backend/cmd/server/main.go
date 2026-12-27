@@ -262,6 +262,9 @@ func main() {
 	protected.Get("/projects/:id/messengers", messengerHandler.GetProjectMessengers)
 	protected.Put("/projects/:id/messengers", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), messengerHandler.UpdateProjectMessengers)
 
+	// One-click Backup Export (OWNER only)
+	protected.Get("/admin/backup/export", middleware.RequireRole(models.RoleOwner), settingsHandler.ExportBackup)
+
 	log.Printf("Daftar-Fani API listening on :%s (env=%s, storage=%s)", cfg.Port, cfg.AppEnv, cfg.StorageDriver)
 	if err := app.Listen(":" + cfg.Port); err != nil {
 		log.Fatalf("server stopped: %v", err)

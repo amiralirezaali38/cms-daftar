@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"time"
+
 	"github.com/daftar-fani/backend/internal/middleware"
 	"github.com/daftar-fani/backend/internal/models"
 	"github.com/gofiber/fiber/v2"
@@ -84,4 +86,31 @@ func (h *SettingsHandler) Update(c *fiber.Ctx) error {
 	}
 
 	return h.GetAll(c)
+}
+
+// ExportBackup returns a complete JSON snapshot of settings, projects, steps, contracts, payments, partners, and calendar events.
+func (h *SettingsHandler) ExportBackup(c *fiber.Ctx) error {
+	var settings []models.Setting
+	var projects []models.Project
+	var contracts []models.ProjectContract
+	var payments []models.ProjectPayment
+	var partners []models.PartnerEngineer
+	var events []models.CalendarEvent
+
+	_ = h.db.Find(&settings).Error
+	_ = h.db.Preload("Steps").Order("created_at DESC").Find(&projects).Error
+	_ = h.db.Find(&contracts).Error
+	_ = h.db.Find(&payments).Error
+	_ = h.db.Find(&partners).Error
+	_ = h.db.Find(&events).Error
+
+	return c.JSON(fiber.Map{
+		"exported_at":     time.Now().Format(time.RFC3339),
+		"settings":        settings,
+		"projects":        projects,
+		"contracts":       contracts,
+		"payments":        payments,
+		"partners":        partners,
+		"calendar_events": events,
+	})
 }

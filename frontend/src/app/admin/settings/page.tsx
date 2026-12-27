@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, Loader2, Save } from "lucide-react";
+import { CheckCircle2, Database, FileSpreadsheet, Loader2, Save } from "lucide-react";
 import { api } from "@/lib/api";
 import StampSettingsSection from "@/components/StampSettingsSection";
 import {
@@ -359,6 +359,74 @@ export default function AdminSettingsPage() {
         </button>
       </div>
     </form>
+
+    {/* One-Click Backup & Excel CSV Export */}
+    <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+      <div>
+        <h3 className="text-base font-bold text-slate-900">پشتیبان‌گیری و خروجی اکسل (Excel / JSON)</h3>
+        <p className="text-xs text-slate-500 mt-1">
+          در هر زمان می‌توانید یک نسخه کامل پشتیبان از کل اطلاعات سامانه یا فایل اکسل پروژه‌ها و امور مالی دانلود کنید.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={async () => {
+            const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8081";
+            const resp = await fetch(`${apiBase}/api/v1/admin/backup/export`, { credentials: "include" });
+            const json = await resp.json();
+            const blob = new Blob([JSON.stringify(json, null, 2)], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `daftar-fani-backup-${new Date().toISOString().slice(0, 10)}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+          }}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
+        >
+          <Database className="w-4 h-4" />
+          <span>دانلود بکاپ کامل سامانه (JSON)</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={async () => {
+            const pRes = await api.getProjects();
+            const projects = pRes.projects || [];
+            const header = ["کد پروژه", "عنوان", "کارفرما", "موبایل", "کاربری", "متراژ", "طبقات", "پیشرفت (%)", "وضعیت"];
+            const lines = [header.join(",")];
+            projects.forEach((p) => {
+              const row = [
+                p.code,
+                `"${(p.title || "").replace(/"/g, '""')}"`,
+                `"${(p.client_name || "").replace(/"/g, '""')}"`,
+                p.client_phone || "",
+                p.usage_type || "",
+                String(p.area_sqm || 0),
+                String(p.floors || 1),
+                String(p.progress_percent || 0),
+                p.status,
+              ];
+              lines.push(row.join(","));
+            });
+            const csv = "\uFEFF" + lines.join("\n");
+            const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `daftar-fani-projects-${new Date().toISOString().slice(0, 10)}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+          }}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          <span>خروجی اکسل پروژه‌ها (CSV)</span>
+        </button>
+      </div>
+    </section>
+
     <StampSettingsSection />
     </div>
   );

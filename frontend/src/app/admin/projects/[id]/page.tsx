@@ -11,6 +11,7 @@ import {
   Copy,
   ExternalLink,
   FileDown,
+  FileText,
   Loader2,
   Lock,
   MessageCircle,
@@ -31,6 +32,7 @@ import {
 } from "@/lib/api";
 import { buildWhatsAppUrl } from "@/lib/persian-utils";
 import OfficialInvoiceModal from "@/components/OfficialInvoiceModal";
+import OfficialContractModal from "@/components/OfficialContractModal";
 import { SPECIALTY_LABELS, type PartnerEngineer } from "@/lib/phase5";
 import {
   BALL_IN_COURT_META,
@@ -72,7 +74,13 @@ export default function ProjectDetailPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedLobby, setCopiedLobby] = useState(false);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
+  const [showContractModal, setShowContractModal] = useState(false);
   const [financeData, setFinanceData] = useState<FinanceSummary | null>(null);
+  const [enabledModules, setEnabledModules] = useState({
+    finance: false,
+    partners: false,
+    pdf_report: false,
+  });
   const [projectMessengers, setProjectMessengers] = useState<ProjectMessengerPrefs>({
     telegram: false,
     eitaa: false,
@@ -113,6 +121,11 @@ export default function ProjectDetailPage() {
           telegram: Boolean(s["modules.telegram"]),
           eitaa: Boolean(s["modules.eitaa"]),
           whatsapp: Boolean(s["modules.whatsapp"]),
+        });
+        setEnabledModules({
+          finance: Boolean(s["modules.finance"]),
+          partners: Boolean(s["modules.partners"]),
+          pdf_report: Boolean(s["modules.pdf_report"]),
         });
       })
       .catch(() => {});
@@ -361,15 +374,26 @@ export default function ProjectDetailPage() {
             <span>فاکتور رسمی</span>
           </button>
 
-          <a
-            href={api.getProjectReportPdfUrl(project.id)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+          <button
+            type="button"
+            onClick={() => setShowContractModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 cursor-pointer"
           >
-            <FileDown className="w-4 h-4" />
-            <span>دانلود شناسنامه PDF</span>
-          </a>
+            <FileText className="w-4 h-4" />
+            <span>قرارداد رسمی</span>
+          </button>
+
+          {enabledModules.pdf_report && (
+            <a
+              href={api.getProjectReportPdfUrl(project.id)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>دانلود شناسنامه PDF</span>
+            </a>
+          )}
         </div>
       </div>
 
@@ -523,18 +547,41 @@ export default function ProjectDetailPage() {
         })()}
       </section>
 
-      {/* Tabs Navigation */}
+      {/* Clear 1-Line Next-Step Guidance Banner for First-Time Engineers */}
+      {(() => {
+        const curStep = (project.steps || []).find(
+          (s) => s.status !== "COMPLETED" && s.status !== "SKIPPED"
+        );
+        if (!curStep) return null;
+        return (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="text-emerald-950">
+              <strong className="font-extrabold">گام فعلی پروژه:</strong> {curStep.title}
+              <span className="text-emerald-700 mr-2">
+                ({BALL_IN_COURT_META[curStep.ball_in_court]?.label || "دفتر فنی"})
+              </span>
+            </div>
+            <span className="text-[11px] font-semibold text-emerald-800">
+              برای انجام یا آپلود نقشه روی دکمه‌های همین مرحله کلیک کنید
+            </span>
+          </div>
+        );
+      })()}
+
+      {/* Tabs Navigation (dynamically simplified based on active add-ons) */}
       <nav className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto pb-2">
         {(
           [
-            { id: "timeline", label: "مراحل و تایم‌لاین" },
-            { id: "documents", label: "نقشه‌ها و مدارک" },
-            { id: "inspections", label: "بازدید کارگاه" },
-            { id: "partners", label: "ارجاع به همکاران" },
-            { id: "finance", label: "مالی و اقساط" },
-            { id: "share", label: "لینک مهمان و QR" },
+            { id: "timeline", label: "مراحل و تایم‌لاین", show: true },
+            { id: "documents", label: "نقشه‌ها و مدارک", show: true },
+            { id: "inspections", label: "بازدید کارگاه", show: true },
+            { id: "partners", label: "ارجاع به همکاران", show: enabledModules.partners },
+            { id: "finance", label: "مالی و اقساط", show: enabledModules.finance },
+            { id: "share", label: "لینک مهمان و QR", show: true },
           ] as const
-        ).map((tab) => (
+        )
+          .filter((t) => t.show)
+          .map((tab) => (
           <button
             key={tab.id}
             type="button"
@@ -700,6 +747,29 @@ export default function ProjectDetailPage() {
           discountAmount={0}
           finalAmount={financeData?.total_amount || 0}
           onClose={() => setShowInvoiceModal(false)}
+        />
+      )}
+
+      {/* Official Printable Contract Modal */}
+      {showContractModal && (
+        <OfficialContractModal
+          officeName={officeMeta.name}
+          officeLogo={officeMeta.logo}
+          officeLicenseNo={officeMeta.licenseNo}
+          officePhone={officeMeta.phone}
+          engineerName={officeMeta.engineerName}
+          projectCode={project.code}
+          projectTitle={project.title}
+          clientName={project.client_name}
+          clientNationalId={project.client_national_id}
+          clientPhone={project.client_phone}
+          usageType={project.usage_type}
+          areaSqm={project.area_sqm}
+          floors={project.floors}
+          address={project.address}
+          dueDate={project.due_date}
+          totalAmount={financeData?.total_amount || 0}
+          onClose={() => setShowContractModal(false)}
         />
       )}
 
