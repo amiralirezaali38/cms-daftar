@@ -1,3 +1,5 @@
+import type { NezamTariffTable } from "./nezam-tariff";
+
 export type QueueMode = "FIFO" | "DEADLINE" | "MANUAL";
 export type TeamMode = "SOLO" | "TEAM";
 export type StampPosition = "bottom-left" | "bottom-right" | "top-left" | "top-right";
@@ -67,6 +69,7 @@ export interface SystemSettings {
   "whatsapp.webhook_secret"?: string;
 
   "pricing.tariffs"?: PricingTariffs;
+  "pricing.nezam_tariff"?: NezamTariffTable;
 
   "workflow.templates": string[];
   "workflow.queue_mode": QueueMode;

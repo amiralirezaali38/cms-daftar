@@ -6,7 +6,13 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, CheckCircle2, Layers, Loader2, Printer } from "lucide-react";
 import { api, type ProjectPriority, type WorkflowTemplate } from "@/lib/api";
 import { BALL_IN_COURT_META } from "@/lib/phase2";
-import { DEFAULT_PRICING_TARIFFS, type PricingTariffs } from "@/lib/settings";
+import {
+  calculateNezamFee,
+  DEFAULT_NEZAM_TARIFF,
+  mergeNezamTariff,
+  type NezamServiceType,
+  type NezamTariffTable,
+} from "@/lib/nezam-tariff";
 import PersianDatePicker from "@/components/PersianDatePicker";
 import OfficialInvoiceModal from "@/components/OfficialInvoiceModal";
 
@@ -25,18 +31,19 @@ export default function NewProjectPage() {
   const [areaSqm, setAreaSqm] = useState("250");
   const [floors, setFloors] = useState("5");
   const [usageType, setUsageType] = useState("مسکونی");
+  const [serviceType, setServiceType] = useState<NezamServiceType>("DESIGN");
   const [priority, setPriority] = useState<ProjectPriority>("NORMAL");
   const [dueDate, setDueDate] = useState("");
   const [templateId, setTemplateId] = useState("");
-  const [contractAmount, setContractAmount] = useState("37500000");
+  const [contractAmount, setContractAmount] = useState("86407525");
   const [priceFromQuery, setPriceFromQuery] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [discountType, setDiscountType] = useState<"PERCENT" | "AMOUNT">("PERCENT");
   const [discountValue, setDiscountValue] = useState("0");
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
 
-  // Saved tariffs & office/engineer info for official invoice
-  const [tariffs, setTariffs] = useState<PricingTariffs>(DEFAULT_PRICING_TARIFFS);
+  // Saved official Nezam tariff & office/engineer info for official invoice
+  const [nezamTariff, setNezamTariff] = useState<NezamTariffTable>(DEFAULT_NEZAM_TARIFF);
   const [officeMeta, setOfficeMeta] = useState({
     name: "دفتر فنی و مهندسی",
     logo: "",
@@ -49,13 +56,9 @@ export default function NewProjectPage() {
     Promise.all([api.getSettings(), api.me()])
       .then(([sRes, meRes]) => {
         const s = sRes.settings || {};
-        const saved = s["pricing.tariffs"] as PricingTariffs | undefined;
-        if (saved && saved.usage_rates) {
-          setTariffs({
-            ...DEFAULT_PRICING_TARIFFS,
-            ...saved,
-            usage_rates: { ...DEFAULT_PRICING_TARIFFS.usage_rates, ...saved.usage_rates },
-          });
+        const saved = s["pricing.nezam_tariff"] as Partial<NezamTariffTable> | undefined;
+        if (saved) {
+          setNezamTariff(mergeNezamTariff(saved));
         }
         setOfficeMeta({
           name: String(s["office.name"] || "دفتر فنی و مهندسی"),
@@ -77,32 +80,37 @@ export default function NewProjectPage() {
     const qFloors = sp.get("floors");
     const qDue = sp.get("due");
     const qPrice = sp.get("price");
+    const qService = sp.get("service");
     if (qUsage) setUsageType(qUsage);
     if (qArea) setAreaSqm(qArea);
     if (qFloors) setFloors(qFloors);
     if (qDue) setDueDate(qDue);
+    if (qService === "DESIGN" || qService === "SUPERVISION" || qService === "BOTH") {
+      setServiceType(qService);
+    }
     if (qPrice) {
       setContractAmount(qPrice);
       setPriceFromQuery(true);
     }
   }, []);
 
-  // Auto-suggest contract price from saved tariffs (usage_rates × area × floor multiplier)
+  const nezamCalc = calculateNezamFee({
+    serviceType,
+    areaSqm: Number(areaSqm) || 0,
+    floors: Number(floors) || 1,
+    tariff: nezamTariff,
+  });
+
+  // Auto-suggest contract price from official 1405/05/24 Nezam Mohandesi tariff
   useEffect(() => {
     if (priceFromQuery) {
       setPriceFromQuery(false);
       return;
     }
-    const rate = tariffs.usage_rates[usageType] || 150000;
-    const area = Number(areaSqm) || 0;
-    const fl = Number(floors) || 1;
-    let floorPct = 0;
-    if (fl >= 8) floorPct = tariffs.floor_8_plus_pct;
-    else if (fl >= 5) floorPct = tariffs.floor_5_plus_pct;
-    if (area > 0) {
-      setContractAmount(String(Math.round(area * rate * (1 + floorPct / 100))));
+    if ((Number(areaSqm) || 0) > 0) {
+      setContractAmount(String(nezamCalc.totalToman));
     }
-  }, [usageType, areaSqm, floors, tariffs]);
+  }, [serviceType, areaSqm, floors, nezamTariff]);
 
   const baseAmount = Math.max(0, Number(contractAmount) || 0);
   const rawDiscVal = Math.max(0, Number(discountValue) || 0);
@@ -333,6 +341,31 @@ export default function NewProjectPage() {
 
             {/* Live Pricing + Discount + Final Amount Box */}
             <div className="sm:col-span-2 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-emerald-200/70">
+                <span className="text-xs font-bold text-emerald-900">
+                  تعرفه رسمی {nezamTariff.effective_date} — {nezamCalc.tier.label}
+                </span>
+                <div className="inline-flex rounded-lg border border-emerald-300 bg-white p-0.5 text-[11px]">
+                  {(
+                    [
+                      ["DESIGN", "طراحی"],
+                      ["SUPERVISION", "نظارت"],
+                      ["BOTH", "طراحی + نظارت"],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setServiceType(val)}
+                      className={`px-2.5 py-0.5 rounded-md font-bold cursor-pointer ${
+                        serviceType === val ? "bg-emerald-600 text-white" : "text-slate-600"
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label htmlFor="p-price" className="block text-xs font-bold text-slate-700">
