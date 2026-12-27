@@ -14,7 +14,6 @@ import {
   FileText,
   Loader2,
   Lock,
-  MessageCircle,
   Plus,
   Printer,
   QrCode,
@@ -30,7 +29,6 @@ import {
   type ProjectStep,
   type StepStatus,
 } from "@/lib/api";
-import { buildWhatsAppUrl } from "@/lib/persian-utils";
 import OfficialInvoiceModal from "@/components/OfficialInvoiceModal";
 import OfficialContractModal from "@/components/OfficialContractModal";
 import { SPECIALTY_LABELS, type PartnerEngineer } from "@/lib/phase5";
@@ -499,18 +497,6 @@ export default function ProjectDetailPage() {
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>باز کردن لابی کارفرما</span>
-                    </a>
-                    <a
-                      href={buildWhatsAppUrl(
-                        project.client_phone,
-                        `سلام ${project.client_name} عزیز،\nلینک اختصاصی پیگیری پرونده «${project.title}» (کد ${project.code}):\n${lobbyUrl}`
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-600 text-white text-xs font-semibold hover:bg-green-700"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      <span>ارسال در واتساپ</span>
                     </a>
                   </div>
                   {(globalMessengers.telegram || globalMessengers.eitaa || globalMessengers.whatsapp) && (
