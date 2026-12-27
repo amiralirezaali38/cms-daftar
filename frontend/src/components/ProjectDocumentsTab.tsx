@@ -29,7 +29,38 @@ export default function ProjectDocumentsTab({
   const [maxFree, setMaxFree] = useState(3);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [sendingMsgKey, setSendingMsgKey] = useState<string | null>(null);
+  const [messengers, setMessengers] = useState({ telegram: false, eitaa: false, whatsapp: false });
+
+  useEffect(() => {
+    api
+      .getSettings()
+      .then((res) => {
+        const s = res.settings || {};
+        setMessengers({
+          telegram: Boolean(s["modules.telegram"]),
+          eitaa: Boolean(s["modules.eitaa"]),
+          whatsapp: Boolean(s["modules.whatsapp"]),
+        });
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSendMessenger = async (versionId: string, channel: "TELEGRAM" | "EITAA" | "WHATSAPP") => {
+    setSendingMsgKey(`${versionId}-${channel}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.sendToMessenger({ project_id: projectId, version_id: versionId, channel });
+      setNotice(res.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در ارسال به پیام‌رسان");
+    } finally {
+      setSendingMsgKey(null);
+    }
+  };
 
   // Upload form
   const [title, setTitle] = useState("");
@@ -122,6 +153,11 @@ export default function ProjectDocumentsTab({
 
   return (
     <div className="space-y-6">
+      {notice && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
+          {notice}
+        </div>
+      )}
       {error && (
         <div role="alert" className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
           {error}
@@ -338,6 +374,37 @@ export default function ProjectDocumentsTab({
                           onChange={(e) => handleUploadRevision(doc, e.target.files?.[0])}
                         />
                       </label>
+
+                      {latestVer && messengers.telegram && (
+                        <button
+                          type="button"
+                          disabled={sendingMsgKey === `${latestVer.id}-TELEGRAM`}
+                          onClick={() => handleSendMessenger(latestVer.id, "TELEGRAM")}
+                          className="px-3 py-2 rounded-xl bg-sky-50 border border-sky-300 text-sky-800 text-xs font-bold hover:bg-sky-100 cursor-pointer"
+                        >
+                          ارسال به تلگرام
+                        </button>
+                      )}
+                      {latestVer && messengers.eitaa && (
+                        <button
+                          type="button"
+                          disabled={sendingMsgKey === `${latestVer.id}-EITAA`}
+                          onClick={() => handleSendMessenger(latestVer.id, "EITAA")}
+                          className="px-3 py-2 rounded-xl bg-orange-50 border border-orange-300 text-orange-800 text-xs font-bold hover:bg-orange-100 cursor-pointer"
+                        >
+                          ارسال به ایتا
+                        </button>
+                      )}
+                      {latestVer && messengers.whatsapp && (
+                        <button
+                          type="button"
+                          disabled={sendingMsgKey === `${latestVer.id}-WHATSAPP`}
+                          onClick={() => handleSendMessenger(latestVer.id, "WHATSAPP")}
+                          className="px-3 py-2 rounded-xl bg-green-50 border border-green-300 text-green-800 text-xs font-bold hover:bg-green-100 cursor-pointer"
+                        >
+                          ارسال به واتساپ
+                        </button>
+                      )}
                     </>
                   )}
                 </div>

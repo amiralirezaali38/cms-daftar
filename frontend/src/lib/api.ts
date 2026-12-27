@@ -796,6 +796,24 @@ export const api = {
     request<FinanceSummary>(`/api/v1/finance/payments/${paymentId}`, {
       method: "DELETE",
     }),
+
+  // Independent Messenger Add-ons (Telegram, Eitaa, WhatsApp)
+  sendToMessenger: (payload: {
+    project_id: string;
+    version_id?: string;
+    channel: "TELEGRAM" | "EITAA" | "WHATSAPP";
+    chat_id?: string;
+    message?: string;
+  }) =>
+    request<{ ok: boolean; message: string }>("/api/v1/messengers/send", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  testMessenger: (channel: "TELEGRAM" | "EITAA" | "WHATSAPP") =>
+    request<{ ok: boolean; message: string }>("/api/v1/messengers/test", {
+      method: "POST",
+      body: JSON.stringify({ channel }),
+    }),
 };
 
 export interface ProjectContract {

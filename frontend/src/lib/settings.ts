@@ -53,7 +53,18 @@ export interface SystemSettings {
   "modules.team": boolean;
   "modules.digital_stamp": boolean;
   "modules.pdf_report": boolean;
+  "modules.telegram"?: boolean;
+  "modules.eitaa"?: boolean;
+  "modules.whatsapp"?: boolean;
   "modules.pwa": boolean;
+
+  "telegram.bot_token"?: string;
+  "telegram.webhook_secret"?: string;
+  "eitaa.api_token"?: string;
+  "eitaa.default_chat_id"?: string;
+  "whatsapp.api_url"?: string;
+  "whatsapp.api_key"?: string;
+  "whatsapp.webhook_secret"?: string;
 
   "pricing.tariffs"?: PricingTariffs;
 
@@ -101,6 +112,9 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   "modules.team": false,
   "modules.digital_stamp": false,
   "modules.pdf_report": false,
+  "modules.telegram": false,
+  "modules.eitaa": false,
+  "modules.whatsapp": false,
   "modules.pwa": true,
 
   "pricing.tariffs": DEFAULT_PRICING_TARIFFS,

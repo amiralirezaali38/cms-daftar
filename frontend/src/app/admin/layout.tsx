@@ -148,6 +148,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       allowedRoles: ["OWNER"],
     },
     {
+      href: "/admin/messengers",
+      label: "اتصال پیام‌رسان‌ها",
+      icon: MessageSquare,
+      visible: Boolean(settings["modules.telegram"] || settings["modules.eitaa"] || settings["modules.whatsapp"]),
+      allowedRoles: ["OWNER"],
+    },
+    {
       href: "/admin/templates",
       label: "قالب‌ساز مراحل",
       icon: Layers,
@@ -228,6 +235,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const ROLE_ROUTE_GUARDS: Array<{ prefix: string; allowed: Array<UserProfile["role"]> }> = [
     { prefix: "/admin/modules", allowed: ["OWNER"] },
+    { prefix: "/admin/messengers", allowed: ["OWNER"] },
     { prefix: "/admin/team", allowed: ["OWNER"] },
     { prefix: "/admin/settings", allowed: ["OWNER"] },
     { prefix: "/admin/license", allowed: ["OWNER"] },
@@ -347,6 +355,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const pageTitle = (() => {
     if (pathname === "/admin/modules") return "افزونه‌ها و قابلیت‌ها";
+    if (pathname === "/admin/messengers") return "اتصال پیام‌رسان‌ها";
     if (pathname === "/admin/pricing") return "ماشین‌حساب آنلاین تعرفه";
     if (pathname === "/admin/settings") return "تنظیمات و Feature Flags";
     if (pathname.startsWith("/admin/projects/new")) return "ثبت پروژه جدید";

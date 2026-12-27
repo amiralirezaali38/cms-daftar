@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Briefcase,
   CheckCircle2,
@@ -8,8 +9,10 @@ import {
   Handshake,
   Layers,
   Loader2,
+  MessageCircle,
   MessageSquare,
   Puzzle,
+  Send,
   Sparkles,
   Stamp,
   Users,
@@ -85,6 +88,27 @@ const MODULES: ModuleCardItem[] = [
     icon: Briefcase,
     tone: "text-rose-600 bg-rose-50",
   },
+  {
+    key: "modules.telegram",
+    title: "افزونه تلگرام (دوطرفه: ارسال نقشه + دریافت مدارک)",
+    description: "ارسال نقشه با دکمه تایید/رد در تلگرام کارفرما و ذخیره خودکار فایل‌های ارسالی کارفرما در سامانه.",
+    icon: Send,
+    tone: "text-sky-600 bg-sky-50",
+  },
+  {
+    key: "modules.eitaa",
+    title: "افزونه ایتا (ایتایار — داخل ایران و بدون فیلتر)",
+    description: "ارسال مستقیم فایل نقشه و پیام به کانال یا گروه کارفرما در ایتا از طریق توکن ایتایار.",
+    icon: MessageSquare,
+    tone: "text-orange-600 bg-orange-50",
+  },
+  {
+    key: "modules.whatsapp",
+    title: "افزونه واتساپ (ارسال و دریافت خودکار فایل)",
+    description: "اتصال به WAHA / Evolution API برای ارسال نقشه به واتساپ کارفرما و ثبت خودکار مدارک ارسالی او.",
+    icon: MessageCircle,
+    tone: "text-green-600 bg-green-50",
+  },
 ];
 
 export default function AdminModulesPage() {
@@ -130,6 +154,9 @@ export default function AdminModulesPage() {
       "modules.digital_stamp": val,
       "modules.pdf_report": val,
       "modules.portfolio": val,
+      "modules.telegram": val,
+      "modules.eitaa": val,
+      "modules.whatsapp": val,
       "team.mode": val ? "TEAM" : "SOLO",
     };
     await persist(patch, mode === "SIMPLE" ? "حالت پایه فوق‌ساده" : "حالت کامل حرفه‌ای");
@@ -211,6 +238,14 @@ export default function AdminModulesPage() {
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 leading-relaxed">{mod.description}</p>
+                  {enabled && (mod.key === "modules.telegram" || mod.key === "modules.eitaa" || mod.key === "modules.whatsapp") && (
+                    <Link
+                      href="/admin/messengers"
+                      className="inline-block mt-1.5 text-[11px] font-bold text-emerald-700 hover:underline"
+                    >
+                      تنظیم توکن و مشاهده راهنمای گام‌به‌گام ←
+                    </Link>
+                  )}
                 </div>
               </div>
 

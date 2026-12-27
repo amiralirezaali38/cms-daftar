@@ -93,6 +93,7 @@ func main() {
 	portfolioHandler := handlers.NewPortfolioHandler(db, store)
 	licenseHandler := handlers.NewLicenseHandler(db, cfg)
 	financeHandler := handlers.NewFinanceHandler(db)
+	messengerHandler := handlers.NewMessengerHandler(db, cfg, store)
 
 	app.Get("/healthz", healthHandler.Check)
 
@@ -136,6 +137,10 @@ func main() {
 	// Phase 6: Public Portfolio Showcase & Consultation Leads
 	api.Get("/public/portfolio", portfolioHandler.PublicPortfolio)
 	api.Post("/public/consultation", authLimiter, portfolioHandler.CreateConsultation)
+
+	// Inbound Messenger Webhooks (Telegram & WhatsApp)
+	api.Post("/webhooks/telegram/:secret", messengerHandler.TelegramWebhook)
+	api.Post("/webhooks/whatsapp/:secret", messengerHandler.WhatsAppWebhook)
 
 	// Phase 3: Client Lobby
 	api.Post("/lobby/auth", authLimiter, lobbyHandler.Auth)
@@ -249,6 +254,10 @@ func main() {
 	protected.Get("/license/status", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner), licenseHandler.Status)
 	protected.Post("/license/activate", middleware.RequireRole(models.RoleOwner), licenseHandler.Activate)
 	protected.Patch("/onboarding/tour", licenseHandler.SaveTourStatus)
+
+	// Independent Messenger Add-ons (Telegram, Eitaa, WhatsApp)
+	protected.Post("/messengers/send", middleware.RequireRole(models.RoleOwner, models.RoleTechPartner, models.RoleSecretary), messengerHandler.Send)
+	protected.Post("/messengers/test", middleware.RequireRole(models.RoleOwner), messengerHandler.TestConnection)
 
 	log.Printf("Daftar-Fani API listening on :%s (env=%s, storage=%s)", cfg.Port, cfg.AppEnv, cfg.StorageDriver)
 	if err := app.Listen(":" + cfg.Port); err != nil {
