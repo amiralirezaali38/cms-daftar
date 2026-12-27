@@ -130,17 +130,19 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 }
 
 func (h *AuthHandler) Logout(c *fiber.Ctx) error {
+	c.ClearCookie(h.cfg.CookieName)
 	c.Cookie(&fiber.Cookie{
 		Name:     h.cfg.CookieName,
 		Value:    "",
-		Expires:  time.Now().Add(-1 * time.Hour),
+		Expires:  time.Unix(0, 0),
+		MaxAge:   -1,
 		HTTPOnly: true,
 		Secure:   h.cfg.CookieSecure,
 		SameSite: "Lax",
 		Domain:   h.cfg.CookieDomain,
 		Path:     "/",
 	})
-	return c.JSON(fiber.Map{"message": "خروج با موفقیت انجام شد"})
+	return c.JSON(fiber.Map{"ok": true, "message": "خروج با موفقیت انجام شد"})
 }
 
 func (h *AuthHandler) Me(c *fiber.Ctx) error {
