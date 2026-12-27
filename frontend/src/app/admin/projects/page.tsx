@@ -29,6 +29,7 @@ function ProjectsContent() {
   const [reordering, setReordering] = useState(false);
   const [msgDefaults, setMsgDefaults] = useState<ProjectMessengerPrefs>({ telegram: false, eitaa: false, whatsapp: false });
   const [msgMap, setMsgMap] = useState<Record<string, ProjectMessengerPrefs>>({});
+  const anyMessengerEnabled = msgDefaults.telegram || msgDefaults.eitaa || msgDefaults.whatsapp;
 
   useEffect(() => {
     api
@@ -281,7 +282,7 @@ function ProjectsContent() {
                 <th className="py-3.5 px-4 font-semibold">کارفرما</th>
                 <th className="py-3.5 px-4 font-semibold">توپ در زمین</th>
                 <th className="py-3.5 px-4 font-semibold">وضعیت</th>
-                <th className="py-3.5 px-4 font-semibold">پیام‌رسان</th>
+                {anyMessengerEnabled && <th className="py-3.5 px-4 font-semibold">پیام‌رسان</th>}
                 <th className="py-3.5 px-4 font-semibold">پیشرفت</th>
                 <th className="py-3.5 px-4 font-semibold">عملیات</th>
               </tr>
@@ -354,6 +355,7 @@ function ProjectsContent() {
                         {statusMeta.label}
                       </span>
                     </td>
+                    {anyMessengerEnabled && (
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       {(() => {
                         const prefs = msgMap[prj.id] || msgDefaults;
@@ -365,24 +367,27 @@ function ProjectsContent() {
                                 { k: "eitaa", lbl: "ایتا", on: "bg-orange-500 text-white border-orange-500" },
                                 { k: "whatsapp", lbl: "واتساپ", on: "bg-green-600 text-white border-green-600" },
                               ] as const
-                            ).map((ch) => (
-                              <button
-                                key={ch.k}
-                                type="button"
-                                onClick={() => toggleRowMessenger(prj.id, ch.k)}
-                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition cursor-pointer ${
-                                  prefs[ch.k]
-                                    ? ch.on
-                                    : "bg-slate-50 text-slate-400 border-slate-200 hover:text-slate-700"
-                                }`}
-                              >
-                                {ch.lbl}
-                              </button>
-                            ))}
+                            )
+                              .filter((ch) => msgDefaults[ch.k])
+                              .map((ch) => (
+                                <button
+                                  key={ch.k}
+                                  type="button"
+                                  onClick={() => toggleRowMessenger(prj.id, ch.k)}
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition cursor-pointer ${
+                                    prefs[ch.k]
+                                      ? ch.on
+                                      : "bg-slate-50 text-slate-400 border-slate-200 hover:text-slate-700"
+                                  }`}
+                                >
+                                  {ch.lbl}
+                                </button>
+                              ))}
                           </div>
                         );
                       })()}
                     </td>
+                    )}
                     <td className="py-3.5 px-4 w-36">
                       <div className="flex items-center justify-between text-xs mb-1">
                         <span className="font-bold text-emerald-700">{prj.progress_percent}%</span>

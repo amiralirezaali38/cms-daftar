@@ -114,7 +114,7 @@ html.theme-to-dark::view-transition-old(root) {
 }
 html.theme-to-dark::view-transition-new(root) {
   z-index: 9999;
-  animation: paint-pour-down 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: paint-pour-down 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 html.theme-to-light::view-transition-new(root) {
@@ -122,33 +122,24 @@ html.theme-to-light::view-transition-new(root) {
 }
 html.theme-to-light::view-transition-old(root) {
   z-index: 9999;
-  animation: implode-to-center 580ms cubic-bezier(0.55, 0.05, 0.67, 0.19) forwards;
+  animation: implode-to-center 480ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
 @keyframes paint-pour-down {
-  0% {
-    clip-path: polygon(0 0, 100% 0, 100% 0%, 82% 4%, 60% 1%, 38% 5%, 16% 1%, 0 0%);
+  from {
+    clip-path: inset(0 0 100% 0);
   }
-  50% {
-    clip-path: polygon(0 0, 100% 0, 100% 52%, 82% 64%, 60% 50%, 38% 66%, 16% 54%, 0 58%);
-  }
-  100% {
-    clip-path: polygon(0 0, 100% 0, 100% 100%, 82% 100%, 60% 100%, 38% 100%, 16% 100%, 0 100%);
+  to {
+    clip-path: inset(0 0 0% 0);
   }
 }
 
 @keyframes implode-to-center {
-  0% {
-    clip-path: circle(150% at 50% 50%);
-    opacity: 1;
+  from {
+    clip-path: circle(145% at 50% 50%);
   }
-  82% {
-    clip-path: circle(8% at 50% 50%);
-    opacity: 0.95;
-  }
-  100% {
+  to {
     clip-path: circle(0% at 50% 50%);
-    opacity: 0;
   }
 }
 
