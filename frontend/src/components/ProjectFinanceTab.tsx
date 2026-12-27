@@ -17,6 +17,7 @@ export default function ProjectFinanceTab({ projectId }: { projectId: string }) 
 
   const [payTitle, setPayTitle] = useState("");
   const [payAmount, setPayAmount] = useState("");
+  const [payEntryType, setPayEntryType] = useState<"INCOME" | "EXPENSE">("INCOME");
   const [payDue, setPayDue] = useState("");
   const [payStatus, setPayStatus] = useState<"PENDING" | "PAID">("PENDING");
   const [addingPay, setAddingPay] = useState(false);
@@ -66,8 +67,9 @@ export default function ProjectFinanceTab({ projectId }: { projectId: string }) 
       const res = await api.createProjectPayment(projectId, {
         title: payTitle.trim(),
         amount: Number(payAmount),
+        entry_type: payEntryType,
         due_date: payDue || undefined,
-        status: payStatus,
+        status: payEntryType === "EXPENSE" ? "PAID" : payStatus,
       });
       setData(res);
       setPayTitle("");
@@ -99,18 +101,24 @@ export default function ProjectFinanceTab({ projectId }: { projectId: string }) 
       )}
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
           <div className="text-xs text-slate-500">مبلغ کل قرارداد</div>
           <div className="text-lg font-extrabold text-slate-900 mt-1">{fmt(data?.total_amount || 0)}</div>
         </div>
         <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 shadow-sm">
-          <div className="text-xs text-emerald-700">مجموع پرداخت‌شده</div>
+          <div className="text-xs text-emerald-700">دریافتی از کارفرما</div>
           <div className="text-lg font-extrabold text-emerald-800 mt-1">{fmt(data?.total_paid || 0)}</div>
         </div>
-        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 shadow-sm">
-          <div className="text-xs text-amber-800">مانده قابل پرداخت</div>
-          <div className="text-lg font-extrabold text-amber-900 mt-1">{fmt(data?.remaining || 0)}</div>
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 shadow-sm">
+          <div className="text-xs text-rose-700">پرداختی همکاران / هزینه‌ها</div>
+          <div className="text-lg font-extrabold text-rose-800 mt-1">{fmt(data?.total_expenses || 0)}</div>
+        </div>
+        <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 shadow-sm">
+          <div className="text-xs text-indigo-700">سود خالص واقعی پروژه</div>
+          <div className="text-lg font-extrabold text-indigo-900 mt-1">
+            {fmt((data?.net_profit ?? (data?.total_paid || 0)) || 0)}
+          </div>
         </div>
       </div>
 
@@ -145,15 +153,42 @@ export default function ProjectFinanceTab({ projectId }: { projectId: string }) 
         </button>
       </form>
 
-      {/* Add Payment Installment */}
-      <form onSubmit={handleAddPayment} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
+      {/* Add Payment / Partner Payout */}
+      <form onSubmit={handleAddPayment} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPayEntryType("INCOME")}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+              payEntryType === "INCOME"
+                ? "bg-emerald-600 text-white border-emerald-600"
+                : "bg-slate-50 text-slate-600 border-slate-200"
+            }`}
+          >
+            دریافتی از کارفرما (قسط)
+          </button>
+          <button
+            type="button"
+            onClick={() => setPayEntryType("EXPENSE")}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+              payEntryType === "EXPENSE"
+                ? "bg-rose-600 text-white border-rose-600"
+                : "bg-slate-50 text-slate-600 border-slate-200"
+            }`}
+          >
+            پرداختی به همکار / هزینه پروژه
+          </button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
         <div className="sm:col-span-2 space-y-1">
-          <label className="text-xs font-medium text-slate-700">عنوان قسط / صورت‌وضعیت</label>
+          <label className="text-xs font-medium text-slate-700">
+            {payEntryType === "EXPENSE" ? "شرح پرداختی همکار / هزینه" : "عنوان قسط / صورت‌وضعیت"}
+          </label>
           <input
             required
             value={payTitle}
             onChange={(e) => setPayTitle(e.target.value)}
-            placeholder="مثال: پیش‌پرداخت فاز ۱"
+            placeholder={payEntryType === "EXPENSE" ? "مثال: حق‌الزحمه مهندس سازه" : "مثال: پیش‌پرداخت فاز ۱"}
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
           />
         </div>
@@ -169,17 +204,20 @@ export default function ProjectFinanceTab({ projectId }: { projectId: string }) 
           />
         </div>
         <div className="space-y-1">
-          <label className="text-xs font-medium text-slate-700">سررسید (شمسی)</label>
+          <label className="text-xs font-medium text-slate-700">تاریخ (شمسی)</label>
           <PersianDatePicker value={payDue} onChange={setPayDue} />
         </div>
         <button
           type="submit"
           disabled={addingPay}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 cursor-pointer"
+          className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-white text-sm font-semibold cursor-pointer ${
+            payEntryType === "EXPENSE" ? "bg-rose-600 hover:bg-rose-700" : "bg-emerald-600 hover:bg-emerald-700"
+          }`}
         >
           <Plus className="w-4 h-4" />
-          <span>ثبت قسط</span>
+          <span>{payEntryType === "EXPENSE" ? "ثبت هزینه" : "ثبت قسط"}</span>
         </button>
+        </div>
       </form>
 
       {/* Payments List */}
@@ -195,10 +233,21 @@ export default function ProjectFinanceTab({ projectId }: { projectId: string }) 
             {data.payments.map((p) => (
               <div key={p.id} className="p-3.5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="space-y-0.5">
-                  <div className="font-bold text-slate-900">{p.title}</div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-900">{p.title}</span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        p.entry_type === "EXPENSE"
+                          ? "bg-rose-100 text-rose-800"
+                          : "bg-emerald-50 text-emerald-700"
+                      }`}
+                    >
+                      {p.entry_type === "EXPENSE" ? "پرداختی همکار / هزینه" : "قسط کارفرما"}
+                    </span>
+                  </div>
                   <div className="text-slate-500">
                     مبلغ: <strong>{fmt(p.amount)}</strong>
-                    {p.due_date ? ` • سررسید: ${formatJalaliShort(p.due_date)}` : ""}
+                    {p.due_date ? ` • تاریخ: ${formatJalaliShort(p.due_date)}` : ""}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">

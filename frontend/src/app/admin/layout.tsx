@@ -20,12 +20,14 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  Moon,
   PhoneCall,
   Puzzle,
   Search,
   Settings,
   Smartphone,
   Stamp,
+  Sun,
   Users,
   Wallet,
   X,
@@ -34,6 +36,7 @@ import { api, type UserProfile } from "@/lib/api";
 import { DEFAULT_SYSTEM_SETTINGS, type SystemSettings } from "@/lib/settings";
 import ProductTourAutoStart, { startProductTour } from "@/components/ProductTour";
 import LiveNotifications from "@/components/LiveNotifications";
+import CommandPalette from "@/components/CommandPalette";
 
 interface NavItem {
   href: string;
@@ -50,6 +53,24 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [loading, setLoading] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [quickSearch, setQuickSearch] = useState("");
+  const [darkMode, setDarkMode] = useState(false);
+
+  useEffect(() => {
+    const saved = typeof window !== "undefined" ? localStorage.getItem("daftar-theme") : null;
+    if (saved === "dark") {
+      setDarkMode(true);
+      document.documentElement.classList.add("dark");
+    }
+  }, []);
+
+  const toggleDarkMode = () => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      document.documentElement.classList.toggle("dark", next);
+      localStorage.setItem("daftar-theme", next ? "dark" : "light");
+      return next;
+    });
+  };
   const [user, setUser] = useState<UserProfile | null>(null);
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SYSTEM_SETTINGS);
 
@@ -385,9 +406,26 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             />
           </form>
 
-          <span className="text-xs font-medium px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
-            نسخه کامل (فاز ۱ تا ۶)
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event("daftar-open-command-palette"))}
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 text-xs font-medium hover:bg-slate-100 cursor-pointer"
+              title="جستجوی سریع (Ctrl+K)"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <kbd className="font-mono text-[10px] px-1 py-0.5 rounded bg-white border border-slate-200">Ctrl+K</kbd>
+            </button>
+            <button
+              type="button"
+              onClick={toggleDarkMode}
+              className="p-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 cursor-pointer"
+              aria-label={darkMode ? "حالت روز" : "حالت شب"}
+              title={darkMode ? "حالت روز" : "حالت شب"}
+            >
+              {darkMode ? <Sun className="w-4 h-4 text-amber-500" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
@@ -412,6 +450,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           )}
         </main>
       </div>
+      <CommandPalette />
       <LiveNotifications />
       <ProductTourAutoStart settings={settings} />
     </div>

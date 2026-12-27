@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Check, CheckCircle2, Copy, Handshake, Loader2, Plus, XCircle } from "lucide-react";
 import { api } from "@/lib/api";
+import { buildWhatsAppUrl } from "@/lib/persian-utils";
 import {
   ASSIGNMENT_STATUS_LABELS,
   SPECIALTY_LABELS,
@@ -183,6 +184,17 @@ export default function ProjectPartnersTab({
                       {copiedId === a.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                       <span>کپی لینک لابی همکار</span>
                     </button>
+                    <a
+                      href={buildWhatsAppUrl(
+                        a.partner?.phone,
+                        `سلام مهندس ${a.partner?.name || ""} عزیز،\nلینک اختصاصی دریافت نقشه پایه و بارگذاری خروجی:\n${url}`
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 text-white text-xs font-semibold hover:bg-green-700"
+                    >
+                      <span>ارسال در واتساپ</span>
+                    </a>
                     {a.status === "APPROVED" && (
                       <button
                         type="button"

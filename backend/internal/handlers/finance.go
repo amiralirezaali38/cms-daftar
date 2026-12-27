@@ -27,13 +27,21 @@ func buildFinanceSummary(db *gorm.DB, projectID uuid.UUID) fiber.Map {
 
 	var totalPaid int64
 	var totalPending int64
+	var totalExpenses int64
 	for _, p := range payments {
+		if strings.ToUpper(p.EntryType) == "EXPENSE" {
+			if p.Status == "PAID" {
+				totalExpenses += p.Amount
+			}
+			continue
+		}
 		if p.Status == "PAID" {
 			totalPaid += p.Amount
 		} else {
 			totalPending += p.Amount
 		}
 	}
+	netProfit := totalPaid - totalExpenses
 	currency := strings.TrimSpace(contract.Currency)
 	if currency == "" {
 		currency = "تومان"
@@ -53,15 +61,17 @@ func buildFinanceSummary(db *gorm.DB, projectID uuid.UUID) fiber.Map {
 		contractResp = contract
 	}
 	return fiber.Map{
-		"contract":      contractResp,
-		"has_contract":  hasContract,
-		"payments":      payments,
-		"total_amount":  contract.TotalAmount,
-		"total_paid":    totalPaid,
-		"total_pending": totalPending,
-		"remaining":     remaining,
-		"overpaid":      overpaid,
-		"currency":      currency,
+		"contract":       contractResp,
+		"has_contract":   hasContract,
+		"payments":       payments,
+		"total_amount":   contract.TotalAmount,
+		"total_paid":     totalPaid,
+		"total_pending":  totalPending,
+		"total_expenses": totalExpenses,
+		"net_profit":     netProfit,
+		"remaining":      remaining,
+		"overpaid":       overpaid,
+		"currency":       currency,
 	}
 }
 
@@ -120,6 +130,7 @@ func (h *FinanceHandler) CreatePayment(c *fiber.Ctx) error {
 	var body struct {
 		Title       string `json:"title"`
 		Amount      int64  `json:"amount"`
+		EntryType   string `json:"entry_type"`
 		DueDate     string `json:"due_date"`
 		Status      string `json:"status"`
 		ReceiptNote string `json:"receipt_note"`
@@ -128,6 +139,10 @@ func (h *FinanceHandler) CreatePayment(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "عنوان و مبلغ قسط الزامی است"})
 	}
 
+	entryType := strings.ToUpper(strings.TrimSpace(body.EntryType))
+	if entryType != "EXPENSE" {
+		entryType = "INCOME"
+	}
 	status := strings.ToUpper(strings.TrimSpace(body.Status))
 	if status != "PAID" && status != "OVERDUE" {
 		status = "PENDING"
@@ -146,6 +161,7 @@ func (h *FinanceHandler) CreatePayment(c *fiber.Ctx) error {
 		ProjectID:   projectID,
 		Title:       strings.TrimSpace(body.Title),
 		Amount:      body.Amount,
+		EntryType:   entryType,
 		DueDate:     due,
 		PaidAt:      paidAt,
 		Status:      status,

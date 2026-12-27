@@ -4,6 +4,7 @@ import React from "react";
 import { Building2, Printer, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatJalaliFull } from "@/lib/jalali";
+import { numberToPersianWords } from "@/lib/persian-utils";
 
 export interface OfficialInvoiceProps {
   officeName: string;
@@ -171,7 +172,10 @@ export default function OfficialInvoiceModal({
               <tfoot>
                 <tr className="bg-emerald-50 border-t-2 border-emerald-600 text-emerald-950">
                   <td colSpan={2} className="py-4 px-4 text-sm font-extrabold">
-                    جمع کل قابل پرداخت (پس از کسر تخفیف)
+                    <div>جمع کل قابل پرداخت (پس از کسر تخفیف)</div>
+                    <div className="text-xs font-semibold text-emerald-800 mt-1">
+                      به حروف: {numberToPersianWords(finalAmount)} تومان
+                    </div>
                   </td>
                   <td className="py-4 px-4 text-base font-extrabold text-left">
                     {finalAmount.toLocaleString("fa-IR")} تومان

@@ -6,6 +6,8 @@ import { useSearchParams } from "next/navigation";
 import {
   ArrowDown,
   ArrowUp,
+  Columns3,
+  List,
   Loader2,
   Plus,
   Search,
@@ -23,6 +25,7 @@ function ProjectsContent() {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [ballFilter, setBallFilter] = useState("ALL");
   const [mode, setMode] = useState("FIFO");
+  const [viewMode, setViewMode] = useState<"LIST" | "KANBAN">("LIST");
   const [reordering, setReordering] = useState(false);
 
   const loadProjects = useCallback(async () => {
@@ -145,7 +148,90 @@ function ProjectsContent() {
         </div>
       )}
 
-      {/* Table / Queue List */}
+      {/* Table / Kanban View Toggle */}
+      <div className="flex items-center justify-end gap-2">
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setViewMode("LIST")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+              viewMode === "LIST" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"
+            }`}
+          >
+            <List className="w-3.5 h-3.5" />
+            <span>نمای لیستی</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("KANBAN")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+              viewMode === "KANBAN" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"
+            }`}
+          >
+            <Columns3 className="w-3.5 h-3.5" />
+            <span>نمای کانبان (۴ ستونه)</span>
+          </button>
+        </div>
+      </div>
+
+      {viewMode === "KANBAN" && !loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          {(
+            [
+              { key: "OFFICE", title: "نوبت دفتر فنی", cls: "border-t-emerald-500" },
+              { key: "CLIENT", title: "منتظر کارفرما", cls: "border-t-amber-500" },
+              { key: "ORG", title: "منتظر سازمان / شهرداری", cls: "border-t-blue-500" },
+              { key: "PARTNER", title: "منتظر همکار", cls: "border-t-purple-500" },
+            ] as const
+          ).map((col) => {
+            const colItems = projects.filter(
+              (p) => p.status !== "COMPLETED" && p.status !== "ARCHIVED" && p.ball_in_court === col.key
+            );
+            return (
+              <div key={col.key} className={`bg-slate-100/80 border border-slate-200 border-t-4 ${col.cls} rounded-2xl p-3 space-y-3`}>
+                <div className="flex items-center justify-between px-1">
+                  <h3 className="text-xs font-extrabold text-slate-800">{col.title}</h3>
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white text-slate-700 border border-slate-200">
+                    {colItems.length}
+                  </span>
+                </div>
+                <div className="space-y-2.5">
+                  {colItems.length === 0 ? (
+                    <div className="text-center text-[11px] text-slate-400 py-6">پرونده‌ای نیست</div>
+                  ) : (
+                    colItems.map((prj) => (
+                      <Link
+                        key={prj.id}
+                        href={`/admin/projects/${prj.id}`}
+                        className="block bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm hover:border-emerald-400 transition space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-mono text-slate-500">{prj.code}</span>
+                          {prj.priority === "VIP" && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">VIP</span>
+                          )}
+                        </div>
+                        <div className="text-xs font-bold text-slate-900 line-clamp-2">{prj.title}</div>
+                        <div className="text-[11px] text-slate-500">{prj.client_name}</div>
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[10px] text-slate-500">
+                            <span>پیشرفت</span>
+                            <strong className="text-emerald-700">{prj.progress_percent}%</strong>
+                          </div>
+                          <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                            <div className="h-full bg-emerald-600 rounded-full" style={{ width: `${prj.progress_percent}%` }} />
+                          </div>
+                        </div>
+                      </Link>
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+      /* Table / Queue List */
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-x-auto">
         {loading ? (
           <div className="flex items-center justify-center py-16 text-slate-500 text-sm gap-2">
@@ -289,6 +375,7 @@ function ProjectsContent() {
           </table>
         )}
       </div>
+      )}
     </div>
   );
 }

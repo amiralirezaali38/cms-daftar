@@ -781,7 +781,7 @@ export const api = {
     }),
   createProjectPayment: (
     projectId: string,
-    payload: { title: string; amount: number; due_date?: string; status?: string; receipt_note?: string }
+    payload: { title: string; amount: number; entry_type?: "INCOME" | "EXPENSE"; due_date?: string; status?: string; receipt_note?: string }
   ) =>
     request<FinanceSummary>(`/api/v1/projects/${projectId}/finance/payments`, {
       method: "POST",
@@ -812,6 +812,7 @@ export interface ProjectPayment {
   project_id: string;
   title: string;
   amount: number;
+  entry_type?: "INCOME" | "EXPENSE";
   due_date?: string | null;
   paid_at?: string | null;
   status: "PENDING" | "PAID" | "OVERDUE";
@@ -824,6 +825,8 @@ export interface FinanceSummary {
   total_amount: number;
   total_paid: number;
   total_pending: number;
+  total_expenses?: number;
+  net_profit?: number;
   remaining: number;
   currency: string;
 }

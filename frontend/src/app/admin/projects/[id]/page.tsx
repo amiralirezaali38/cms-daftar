@@ -13,18 +13,23 @@ import {
   FileDown,
   Loader2,
   Lock,
+  MessageCircle,
   Plus,
+  Printer,
   QrCode,
   Star,
   Upload,
 } from "lucide-react";
 import {
   api,
+  type FinanceSummary,
   type OwnerRole,
   type Project,
   type ProjectStep,
   type StepStatus,
 } from "@/lib/api";
+import { buildWhatsAppUrl } from "@/lib/persian-utils";
+import OfficialInvoiceModal from "@/components/OfficialInvoiceModal";
 import { SPECIALTY_LABELS, type PartnerEngineer } from "@/lib/phase5";
 import {
   BALL_IN_COURT_META,
@@ -65,6 +70,31 @@ export default function ProjectDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedLobby, setCopiedLobby] = useState(false);
+  const [showInvoiceModal, setShowInvoiceModal] = useState(false);
+  const [financeData, setFinanceData] = useState<FinanceSummary | null>(null);
+  const [officeMeta, setOfficeMeta] = useState({
+    name: "دفتر فنی و مهندسی",
+    logo: "",
+    licenseNo: "",
+    phone: "",
+    engineerName: "",
+  });
+
+  useEffect(() => {
+    Promise.all([api.getSettings(), api.me(), api.getProjectFinance(projectId)])
+      .then(([sRes, meRes, fRes]) => {
+        const s = sRes.settings || {};
+        setOfficeMeta({
+          name: String(s["office.name"] || "دفتر فنی و مهندسی"),
+          logo: String(s["office.logo_url"] || ""),
+          licenseNo: String(s["office.license_no"] || meRes.user?.license_no || ""),
+          phone: String(meRes.user?.phone || ""),
+          engineerName: String(meRes.user?.name || ""),
+        });
+        setFinanceData(fRes);
+      })
+      .catch(() => {});
+  }, [projectId]);
 
   // Add step form
   const [showAddStep, setShowAddStep] = useState(false);
@@ -289,6 +319,15 @@ export default function ProjectDetailPage() {
             <span>ذخیره به‌عنوان قالب جدید</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShowInvoiceModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 cursor-pointer"
+          >
+            <Printer className="w-4 h-4" />
+            <span>فاکتور رسمی</span>
+          </button>
+
           <a
             href={api.getProjectReportPdfUrl(project.id)}
             target="_blank"
@@ -403,6 +442,18 @@ export default function ProjectDetailPage() {
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>باز کردن لابی کارفرما</span>
+                    </a>
+                    <a
+                      href={buildWhatsAppUrl(
+                        project.client_phone,
+                        `سلام ${project.client_name} عزیز،\nلینک اختصاصی پیگیری پرونده «${project.title}» (کد ${project.code}):\n${lobbyUrl}`
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-600 text-white text-xs font-semibold hover:bg-green-700"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>ارسال در واتساپ</span>
                     </a>
                   </div>
                 </div>
@@ -565,6 +616,31 @@ export default function ProjectDetailPage() {
           })}
         </div>
       </section>
+      )}
+
+      {/* Official Printable Invoice Modal */}
+      {showInvoiceModal && (
+        <OfficialInvoiceModal
+          officeName={officeMeta.name}
+          officeLogo={officeMeta.logo}
+          officeLicenseNo={officeMeta.licenseNo}
+          officePhone={officeMeta.phone}
+          engineerName={officeMeta.engineerName}
+          projectTitle={project.title}
+          clientName={project.client_name}
+          clientNationalId={project.client_national_id}
+          clientPhone={project.client_phone}
+          usageType={project.usage_type}
+          areaSqm={project.area_sqm}
+          floors={project.floors}
+          address={project.address}
+          baseAmount={financeData?.total_amount || 0}
+          discountType="AMOUNT"
+          discountValue={0}
+          discountAmount={0}
+          finalAmount={financeData?.total_amount || 0}
+          onClose={() => setShowInvoiceModal(false)}
+        />
       )}
 
       {/* Org Step Compact Decision Modal */}

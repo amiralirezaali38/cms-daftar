@@ -824,6 +824,7 @@ type ProjectPayment struct {
 	ProjectID   uuid.UUID  `gorm:"type:uuid;index;not null" json:"project_id"`
 	Title       string     `gorm:"size:160;not null" json:"title"`
 	Amount      int64      `gorm:"not null;default:0" json:"amount"`
+	EntryType   string     `gorm:"size:16;not null;default:'INCOME'" json:"entry_type"` // INCOME | EXPENSE
 	DueDate     *time.Time `json:"due_date"`
 	PaidAt      *time.Time `json:"paid_at"`
 	Status      string     `gorm:"size:24;not null;default:'PENDING'" json:"status"` // PENDING | PAID | OVERDUE
