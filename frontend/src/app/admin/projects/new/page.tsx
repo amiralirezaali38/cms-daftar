@@ -3,10 +3,12 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, CheckCircle2, Layers, Loader2 } from "lucide-react";
+import { ArrowRight, CheckCircle2, Layers, Loader2, Printer } from "lucide-react";
 import { api, type ProjectPriority, type WorkflowTemplate } from "@/lib/api";
 import { BALL_IN_COURT_META } from "@/lib/phase2";
+import { DEFAULT_PRICING_TARIFFS, type PricingTariffs } from "@/lib/settings";
 import PersianDatePicker from "@/components/PersianDatePicker";
+import OfficialInvoiceModal from "@/components/OfficialInvoiceModal";
 
 export default function NewProjectPage() {
   const router = useRouter();
@@ -29,6 +31,42 @@ export default function NewProjectPage() {
   const [contractAmount, setContractAmount] = useState("37500000");
   const [priceFromQuery, setPriceFromQuery] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [discountType, setDiscountType] = useState<"PERCENT" | "AMOUNT">("PERCENT");
+  const [discountValue, setDiscountValue] = useState("0");
+  const [showInvoiceModal, setShowInvoiceModal] = useState(false);
+
+  // Saved tariffs & office/engineer info for official invoice
+  const [tariffs, setTariffs] = useState<PricingTariffs>(DEFAULT_PRICING_TARIFFS);
+  const [officeMeta, setOfficeMeta] = useState({
+    name: "دفتر فنی و مهندسی",
+    logo: "",
+    licenseNo: "",
+    phone: "",
+    engineerName: "",
+  });
+
+  useEffect(() => {
+    Promise.all([api.getSettings(), api.me()])
+      .then(([sRes, meRes]) => {
+        const s = sRes.settings || {};
+        const saved = s["pricing.tariffs"] as PricingTariffs | undefined;
+        if (saved && saved.usage_rates) {
+          setTariffs({
+            ...DEFAULT_PRICING_TARIFFS,
+            ...saved,
+            usage_rates: { ...DEFAULT_PRICING_TARIFFS.usage_rates, ...saved.usage_rates },
+          });
+        }
+        setOfficeMeta({
+          name: String(s["office.name"] || "دفتر فنی و مهندسی"),
+          logo: String(s["office.logo_url"] || ""),
+          licenseNo: String(s["office.license_no"] || meRes.user?.license_no || ""),
+          phone: String(meRes.user?.phone || ""),
+          engineerName: String(meRes.user?.name || ""),
+        });
+      })
+      .catch(() => {});
+  }, []);
 
   // Prefill from Pricing Calculator query params if present
   useEffect(() => {
@@ -49,29 +87,30 @@ export default function NewProjectPage() {
     }
   }, []);
 
-  // Auto-suggest contract price by usage_type × area_sqm
-  const USAGE_RATE_PER_SQM: Record<string, number> = {
-    مسکونی: 150000,
-    تجاری: 250000,
-    "تجاری-مسکونی": 220000,
-    ویلایی: 220000,
-    بازسازی: 180000,
-    اداری: 200000,
-    سوله: 90000,
-    سازه: 120000,
-    تاسیسات: 100000,
-  };
+  // Auto-suggest contract price from saved tariffs (usage_rates × area × floor multiplier)
   useEffect(() => {
     if (priceFromQuery) {
       setPriceFromQuery(false);
       return;
     }
-    const rate = USAGE_RATE_PER_SQM[usageType] || 150000;
+    const rate = tariffs.usage_rates[usageType] || 150000;
     const area = Number(areaSqm) || 0;
+    const fl = Number(floors) || 1;
+    let floorPct = 0;
+    if (fl >= 8) floorPct = tariffs.floor_8_plus_pct;
+    else if (fl >= 5) floorPct = tariffs.floor_5_plus_pct;
     if (area > 0) {
-      setContractAmount(String(Math.round(area * rate)));
+      setContractAmount(String(Math.round(area * rate * (1 + floorPct / 100))));
     }
-  }, [usageType, areaSqm]);
+  }, [usageType, areaSqm, floors, tariffs]);
+
+  const baseAmount = Math.max(0, Number(contractAmount) || 0);
+  const rawDiscVal = Math.max(0, Number(discountValue) || 0);
+  const discountAmount =
+    discountType === "PERCENT"
+      ? Math.round((baseAmount * Math.min(100, rawDiscVal)) / 100)
+      : Math.min(baseAmount, rawDiscVal);
+  const finalAmount = Math.max(0, baseAmount - discountAmount);
 
   useEffect(() => {
     api
@@ -110,7 +149,7 @@ export default function NewProjectPage() {
         priority,
         due_date: dueDate || undefined,
         template_id: templateId || undefined,
-        contract_amount: Number(contractAmount) || 0,
+        contract_amount: finalAmount,
       } as Parameters<typeof api.createProject>[0]);
       router.replace(`/admin/projects/${res.project.id}`);
     } catch (err) {
@@ -292,21 +331,83 @@ export default function NewProjectPage() {
               </>
             )}
 
-            <div className="sm:col-span-2 space-y-1.5">
-              <label htmlFor="p-price" className="block text-sm font-medium text-slate-700">
-                مبلغ قرارداد / تعرفه پیشنهادی بر اساس نوع و متراژ (تومان)
-              </label>
-              <input
-                id="p-price"
-                type="number"
-                min={0}
-                value={contractAmount}
-                onChange={(e) => setContractAmount(e.target.value)}
-                className="w-full rounded-xl border border-emerald-300 bg-emerald-50/40 px-3.5 py-2.5 text-sm font-bold text-emerald-900"
-              />
-              <p className="text-[11px] text-slate-500">
-                معادل: <strong>{(Number(contractAmount) || 0).toLocaleString("fa-IR")} تومان</strong> (با تغییر نوع پروژه یا متراژ خودکار محاسبه می‌شود و قابل ویرایش است)
-              </p>
+            {/* Live Pricing + Discount + Final Amount Box */}
+            <div className="sm:col-span-2 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="p-price" className="block text-xs font-bold text-slate-700">
+                    مبلغ پایه قرارداد (تومان)
+                  </label>
+                  <input
+                    id="p-price"
+                    type="number"
+                    min={0}
+                    value={contractAmount}
+                    onChange={(e) => setContractAmount(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-900"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="p-discount" className="block text-xs font-bold text-slate-700">
+                      تخفیف ({discountType === "PERCENT" ? "درصد %" : "مبلغ تومان"})
+                    </label>
+                    <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscountType("PERCENT");
+                          setDiscountValue("0");
+                        }}
+                        className={`px-2 py-0.5 rounded-md font-bold cursor-pointer ${
+                          discountType === "PERCENT" ? "bg-emerald-600 text-white" : "text-slate-600"
+                        }`}
+                      >
+                        درصدی %
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscountType("AMOUNT");
+                          setDiscountValue("0");
+                        }}
+                        className={`px-2 py-0.5 rounded-md font-bold cursor-pointer ${
+                          discountType === "AMOUNT" ? "bg-emerald-600 text-white" : "text-slate-600"
+                        }`}
+                      >
+                        مبلغی
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    id="p-discount"
+                    type="number"
+                    min={0}
+                    max={discountType === "PERCENT" ? 100 : undefined}
+                    value={discountValue}
+                    onChange={(e) => setDiscountValue(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-amber-800"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-emerald-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="space-y-0.5 text-slate-600">
+                  <div>مبلغ پایه: <strong>{baseAmount.toLocaleString("fa-IR")} تومان</strong></div>
+                  {discountAmount > 0 && (
+                    <div className="text-amber-800 font-semibold">
+                      تخفیف: - {discountAmount.toLocaleString("fa-IR")} تومان
+                    </div>
+                  )}
+                </div>
+                <div className="text-left">
+                  <div className="text-[11px] text-emerald-700 font-semibold">مبلغ نهایی قابل پرداخت</div>
+                  <div className="text-lg font-extrabold text-emerald-900">
+                    {finalAmount.toLocaleString("fa-IR")} تومان
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div className="sm:col-span-2 space-y-1.5">
@@ -323,7 +424,16 @@ export default function NewProjectPage() {
             </div>
           </div>
 
-          <div className="pt-4 border-t border-slate-100 flex justify-end">
+          <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setShowInvoiceModal(true)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              <span>چاپ فاکتور رسمی</span>
+            </button>
+
             <button
               type="submit"
               disabled={submitting}
@@ -405,6 +515,30 @@ export default function NewProjectPage() {
           )}
         </aside>
       </form>
+
+      {showInvoiceModal && (
+        <OfficialInvoiceModal
+          officeName={officeMeta.name}
+          officeLogo={officeMeta.logo}
+          officeLicenseNo={officeMeta.licenseNo}
+          officePhone={officeMeta.phone}
+          engineerName={officeMeta.engineerName}
+          projectTitle={title || `پروژه ${usageType}`}
+          clientName={clientName}
+          clientNationalId={clientNationalId}
+          clientPhone={clientPhone}
+          usageType={usageType}
+          areaSqm={Number(areaSqm) || 0}
+          floors={Number(floors) || 1}
+          address={address}
+          baseAmount={baseAmount}
+          discountType={discountType}
+          discountValue={rawDiscVal}
+          discountAmount={discountAmount}
+          finalAmount={finalAmount}
+          onClose={() => setShowInvoiceModal(false)}
+        />
+      )}
     </div>
   );
 }
