@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Bell,
   Building2,
+  Calculator,
   CalendarCheck,
   ChevronDown,
   ChevronLeft,
@@ -15,12 +16,14 @@ import {
   FolderOpen,
   Loader2,
   Plus,
+  Puzzle,
   Star,
   UserCheck,
 } from "lucide-react";
 import { api, type DashboardStats } from "@/lib/api";
 import { BALL_IN_COURT_META, EVENT_TYPE_META, PROJECT_STATUS_META } from "@/lib/phase2";
 import { formatJalaliFull } from "@/lib/jalali";
+import PersianDatePicker from "@/components/PersianDatePicker";
 
 interface DashNotif {
   id: string;
@@ -40,6 +43,32 @@ export default function AdminDashboardPage() {
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // 5-second quick reminder state
+  const [remTitle, setRemTitle] = useState("");
+  const [remDate, setRemDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [remTime, setRemTime] = useState("10:00");
+  const [savingRem, setSavingRem] = useState(false);
+
+  const handleQuickReminder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!remTitle.trim() || !remDate) return;
+    setSavingRem(true);
+    try {
+      await api.createCalendarEvent({
+        title: remTitle.trim(),
+        event_type: "VISIT",
+        event_date: remDate,
+        start_time: remTime || "10:00",
+        notes: "ثبت سریع از پیشخوان",
+      });
+      setRemTitle("");
+      const s = await api.getDashboardStats();
+      setStats(s);
+    } finally {
+      setSavingRem(false);
+    }
+  };
 
   useEffect(() => {
     Promise.all([
@@ -89,22 +118,65 @@ export default function AdminDashboardPage() {
             </strong>
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/admin/projects/new"
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white text-emerald-800 text-sm font-semibold hover:bg-emerald-50 transition"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white text-emerald-800 text-sm font-bold hover:bg-emerald-50 transition"
           >
             <Plus className="w-4 h-4" />
             <span>پروژه جدید</span>
           </Link>
           <Link
-            href="/admin/projects"
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500/30 border border-white/25 text-white text-sm font-medium hover:bg-emerald-500/40 transition"
+            href="/admin/pricing"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white text-sm font-semibold hover:bg-white/25 transition"
           >
-            <span>مدیریت صف</span>
+            <Calculator className="w-4 h-4" />
+            <span>ماشین‌حساب و پیش‌فاکتور</span>
+          </Link>
+          <Link
+            href="/admin/modules"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white text-sm font-semibold hover:bg-white/25 transition"
+          >
+            <Puzzle className="w-4 h-4" />
+            <span>افزونه‌ها</span>
           </Link>
         </div>
       </section>
+
+      {/* 5-Second Quick Reminder Bar */}
+      <form
+        onSubmit={handleQuickReminder}
+        className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center"
+      >
+        <div className="sm:col-span-5">
+          <input
+            value={remTitle}
+            onChange={(e) => setRemTitle(e.target.value)}
+            placeholder="یادآور سریع (مثلاً: بازدید کارگاه آقای کریمی یا تماس با کارفرما...)"
+            className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-xs"
+          />
+        </div>
+        <div className="sm:col-span-3">
+          <PersianDatePicker value={remDate} onChange={setRemDate} />
+        </div>
+        <div className="sm:col-span-2">
+          <input
+            type="time"
+            value={remTime}
+            onChange={(e) => setRemTime(e.target.value)}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <button
+            type="submit"
+            disabled={savingRem || !remTitle.trim()}
+            className="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+          >
+            {savingRem ? "در حال ثبت..." : "+ ثبت یادآور"}
+          </button>
+        </div>
+      </form>
 
       {/* Today's Tasks & Reminders */}
       {stats?.today_events && stats.today_events.length > 0 && (

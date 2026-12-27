@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Calculator, CheckCircle2, FolderPlus, Loader2, Save, SlidersHorizontal, Users } from "lucide-react";
+import { Calculator, Check, CheckCircle2, Copy, FolderPlus, Loader2, Printer, Save, SlidersHorizontal, Users } from "lucide-react";
 import { api } from "@/lib/api";
 import { DEFAULT_PRICING_TARIFFS, type PricingTariffs } from "@/lib/settings";
 import PersianDatePicker from "@/components/PersianDatePicker";
@@ -12,6 +12,8 @@ const DISCIPLINES = ["معماری", "سازه", "مکانیک", "برق", "نم
 export default function AdminPricingPage() {
   const router = useRouter();
   const [tariffs, setTariffs] = useState<PricingTariffs>(DEFAULT_PRICING_TARIFFS);
+  const [officeName, setOfficeName] = useState("دفتر فنی مهندسی");
+  const [copiedQuote, setCopiedQuote] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingTariffs, setSavingTariffs] = useState(false);
   const [showTariffEditor, setShowTariffEditor] = useState(false);
@@ -33,6 +35,9 @@ export default function AdminPricingPage() {
     api
       .getSettings()
       .then((res) => {
+        if (res.settings?.["office.name"]) {
+          setOfficeName(String(res.settings["office.name"]));
+        }
         const saved = res.settings?.["pricing.tariffs"] as PricingTariffs | undefined;
         if (saved && saved.usage_rates) {
           setTariffs({
@@ -108,6 +113,21 @@ export default function AdminPricingPage() {
     } finally {
       setSavingTariffs(false);
     }
+  };
+
+  const handleCopyQuote = () => {
+    const quote = [
+      `📋 پیش‌فاکتور برآورد خدمات مهندسی — ${officeName}`,
+      `• نوع پروژه: ${usageType}`,
+      `• متراژ: ${calc.area} متر مربع | تعداد طبقات: ${calc.fl}`,
+      `• مدت اجرای تخمینی: ${calc.durationDays} روز`,
+      `• رشته‌های شامل‌شده: ${selectedDisciplines.join("، ") || "معماری"}`,
+      `💰 مبلغ کل برآورد: ${calc.totalClientPrice.toLocaleString("fa-IR")} تومان`,
+      `با احترام — ${officeName}`,
+    ].join("\n");
+    navigator.clipboard.writeText(quote).catch(() => {});
+    setCopiedQuote(true);
+    setTimeout(() => setCopiedQuote(false), 2000);
   };
 
   const handleCreateProjectWithEstimate = () => {
@@ -284,6 +304,24 @@ export default function AdminPricingPage() {
               <FolderPlus className="w-4 h-4" />
               <span>ثبت مستقیم پروژه با این قیمت</span>
             </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleCopyQuote}
+                className="py-2 rounded-xl bg-white/15 border border-white/25 text-white text-xs font-bold hover:bg-white/25 flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {copiedQuote ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedQuote ? "کپی شد!" : "کپی برای واتساپ / پیامک"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="py-2 rounded-xl bg-white/15 border border-white/25 text-white text-xs font-bold hover:bg-white/25 flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>چاپ پیش‌فاکتور</span>
+              </button>
+            </div>
           </div>
 
           {/* Card 2: Office <-> Team/Partner Split */}
