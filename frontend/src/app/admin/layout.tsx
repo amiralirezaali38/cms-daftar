@@ -64,12 +64,28 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }, []);
 
   const toggleDarkMode = () => {
-    setDarkMode((prev) => {
-      const next = !prev;
+    const next = !darkMode;
+    const applyTheme = () => {
+      setDarkMode(next);
       document.documentElement.classList.toggle("dark", next);
       localStorage.setItem("daftar-theme", next ? "dark" : "light");
-      return next;
-    });
+    };
+
+    if (typeof document !== "undefined" && "startViewTransition" in document) {
+      const root = document.documentElement;
+      root.classList.remove("theme-to-dark", "theme-to-light");
+      root.classList.add(next ? "theme-to-dark" : "theme-to-light");
+      const vt = (
+        document as unknown as {
+          startViewTransition: (cb: () => void) => { finished: Promise<void> };
+        }
+      ).startViewTransition(applyTheme);
+      vt.finished.finally(() => {
+        root.classList.remove("theme-to-dark", "theme-to-light");
+      });
+    } else {
+      applyTheme();
+    }
   };
   const [user, setUser] = useState<UserProfile | null>(null);
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SYSTEM_SETTINGS);
