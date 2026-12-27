@@ -23,14 +23,19 @@ import (
 )
 
 type PartnerHandler struct {
-	db    *gorm.DB
-	cfg   *config.Config
-	store storage.Provider
-	sms   *sms.Service
+	db         *gorm.DB
+	cfg        *config.Config
+	store      storage.Provider
+	sms        *sms.Service
+	messengers *MessengerHandler
 }
 
 func NewPartnerHandler(db *gorm.DB, cfg *config.Config, store storage.Provider, smsSvc *sms.Service) *PartnerHandler {
 	return &PartnerHandler{db: db, cfg: cfg, store: store, sms: smsSvc}
+}
+
+func (h *PartnerHandler) SetMessengerHandler(m *MessengerHandler) {
+	h.messengers = m
 }
 
 func (h *PartnerHandler) List(c *fiber.Ctx) error {
@@ -231,6 +236,13 @@ func (h *PartnerHandler) CreateAssignment(c *fiber.Ctx) error {
 		_, _ = h.sms.SendWithVars(&projectID, partner.Phone, "PARTNER", "PARTNER_ASSIGNED", false, map[string]string{
 			"link": fmt.Sprintf("%s/partner/%s", origin, assignment.AccessToken),
 		})
+	}
+
+	if h.messengers != nil {
+		var prj models.Project
+		if err := h.db.First(&prj, "id = ?", projectID).Error; err == nil {
+			h.messengers.AutoDispatchPartnerAssignment(&prj, &partner, &assignment, baseFiles)
+		}
 	}
 
 	assignment.Partner = &partner

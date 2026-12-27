@@ -800,7 +800,7 @@ func (h *ProjectHandler) UpdateStep(c *fiber.Ctx) error {
 	clientPlanWarning := ""
 	if project.BallInCourt == models.OwnerClient {
 		var planDoc models.DrawingDocument
-		if err := h.db.Where("project_id = ? AND category = ?", projectID, models.CatPlan).
+		if err := h.db.Where("project_id = ? AND category IN ?", projectID, []models.DocumentCategory{models.CatPlan, models.CatPlanP1, models.CatPlanP2}).
 			Order("created_at DESC").First(&planDoc).Error; err == nil {
 			if planDoc.Visibility != models.VisClient || planDoc.Status == models.DocDraft {
 				planDoc.Visibility = models.VisClient

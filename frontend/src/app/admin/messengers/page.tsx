@@ -22,6 +22,7 @@ export default function AdminMessengersPage() {
       .then((res) => {
         const merged = { ...DEFAULT_SYSTEM_SETTINGS, ...res.settings };
         if (!merged["telegram.webhook_secret"]) merged["telegram.webhook_secret"] = "tg-daftar-secret-2026";
+        if (!merged["eitaa.webhook_secret"]) merged["eitaa.webhook_secret"] = "eitaa-daftar-secret-2026";
         if (!merged["whatsapp.webhook_secret"]) merged["whatsapp.webhook_secret"] = "wa-daftar-secret-2026";
         setSettings(merged);
       })
@@ -80,6 +81,7 @@ export default function AdminMessengersPage() {
   }
 
   const tgWebhookUrl = `${API_BASE}/api/v1/webhooks/telegram/${settings["telegram.webhook_secret"] || "secret"}`;
+  const eitaaWebhookUrl = `${API_BASE}/api/v1/webhooks/eitaa/${settings["eitaa.webhook_secret"] || "secret"}`;
   const waWebhookUrl = `${API_BASE}/api/v1/webhooks/whatsapp/${settings["whatsapp.webhook_secret"] || "secret"}`;
 
   return (
@@ -214,7 +216,7 @@ export default function AdminMessengersPage() {
             <button
               type="button"
               disabled={saving}
-              onClick={() => handleSave(["eitaa.api_token", "eitaa.default_chat_id"], "ایتا")}
+              onClick={() => handleSave(["eitaa.api_token", "eitaa.default_chat_id", "eitaa.webhook_secret"], "ایتا")}
               className="inline-flex items-center gap-1 px-4 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" />
@@ -244,6 +246,27 @@ export default function AdminMessengersPage() {
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono text-left"
             />
           </div>
+          <div className="space-y-1 sm:col-span-2">
+            <label className="text-xs font-medium text-slate-700">کلید امنیتی وب‌هوک دریافت خودکار ایتا (Webhook Secret)</label>
+            <input
+              dir="ltr"
+              value={settings["eitaa.webhook_secret"] || ""}
+              onChange={(e) => setField("eitaa.webhook_secret", e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono text-left"
+            />
+          </div>
+        </div>
+
+        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+          <span className="font-mono text-slate-600 truncate" dir="ltr">Webhook: {eitaaWebhookUrl}</span>
+          <button
+            type="button"
+            onClick={() => copyText("eitaa", eitaaWebhookUrl)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-bold cursor-pointer shrink-0"
+          >
+            {copiedKey === "eitaa" ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>کپی آدرس</span>
+          </button>
         </div>
 
         <div className="p-4 rounded-xl bg-orange-50/60 border border-orange-200 text-xs text-orange-950 space-y-1.5 leading-relaxed">

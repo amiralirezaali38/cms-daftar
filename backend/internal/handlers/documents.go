@@ -23,14 +23,19 @@ import (
 )
 
 type DocumentHandler struct {
-	db    *gorm.DB
-	cfg   *config.Config
-	store storage.Provider
-	sms   *sms.Service
+	db         *gorm.DB
+	cfg        *config.Config
+	store      storage.Provider
+	sms        *sms.Service
+	messengers *MessengerHandler
 }
 
 func NewDocumentHandler(db *gorm.DB, cfg *config.Config, store storage.Provider, smsSvc *sms.Service) *DocumentHandler {
 	return &DocumentHandler{db: db, cfg: cfg, store: store, sms: smsSvc}
+}
+
+func (h *DocumentHandler) SetMessengerHandler(m *MessengerHandler) {
+	h.messengers = m
 }
 
 func buildStandardFileName(projectCode string, cat models.DocumentCategory, verNum int, ext string) string {
@@ -302,8 +307,8 @@ func (h *DocumentHandler) CreateDocument(c *fiber.Ctx) error {
 				}
 			}
 		}
-		// If a Phase 1 PLAN drawing is uploaded with CLIENT visibility, ensure client lobby shows it as PENDING_REVIEW
-		if category == models.CatPlan && visibility == models.VisClient {
+		// If a Phase 1 PLAN / PLAN_P1 / PLAN_P2 drawing is uploaded with CLIENT visibility, ensure client lobby shows it as PENDING_REVIEW
+		if isArchitecturalPlanCategory(category) && visibility == models.VisClient {
 			_ = tx.Model(&models.ProjectStep{}).
 				Where("project_id = ? AND (requires_client_approval = ? OR title LIKE ?) AND status = ?",
 					projectID, true, "%تایید کارفرما%", models.StepStatusPending).
@@ -323,6 +328,10 @@ func (h *DocumentHandler) CreateDocument(c *fiber.Ctx) error {
 		EntityID:   doc.ID.String(),
 		MetaJSON:   models.JSONB{"project_id": projectID.String(), "title": doc.Title, "ext": ext},
 	}).Error
+
+	if !needsManagerApproval && effectiveVis == models.VisClient && h.messengers != nil {
+		h.messengers.AutoDispatchDocument(&project, &doc, &ver)
+	}
 
 	doc.Versions = []models.DrawingVersion{ver}
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"document": doc})
@@ -461,9 +470,14 @@ func (h *DocumentHandler) UploadVersion(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ذخیره نسخه جدید"})
 	}
 
-	// Notify client via SMS when a new version is published for review
-	if !needsManagerApproval && doc.Visibility == models.VisClient && h.sms != nil && prj.ClientPhone != "" {
-		_, _ = h.sms.SendWithVars(&doc.ProjectID, prj.ClientPhone, "CLIENT", "BALL_TO_CLIENT", true, map[string]string{"step": doc.Title})
+	// Notify client via SMS & enabled messengers when a new version is published for review
+	if !needsManagerApproval && doc.Visibility == models.VisClient {
+		if h.sms != nil && prj.ClientPhone != "" {
+			_, _ = h.sms.SendWithVars(&doc.ProjectID, prj.ClientPhone, "CLIENT", "BALL_TO_CLIENT", true, map[string]string{"step": doc.Title})
+		}
+		if h.messengers != nil {
+			h.messengers.AutoDispatchDocument(&prj, &doc, &ver)
+		}
 	}
 
 	// Active architectural revision alert: flag ALL partner assignments & notify them via SMS

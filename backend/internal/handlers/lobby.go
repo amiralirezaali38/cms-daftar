@@ -248,6 +248,149 @@ func (h *LobbyHandler) GetProject(c *fiber.Ctx) error {
 	})
 }
 
+func isArchitecturalPlanCategory(cat models.DocumentCategory) bool {
+	return cat == models.CatPlan || cat == models.CatPlanP1 || cat == models.CatPlanP2
+}
+
+// ApplyDocumentReviewTx applies APPROVED or REVISION_REQUESTED on a drawing document,
+// synchronizes linked & client-approval workflow steps, activates the next step,
+// recalculates project progress, and writes an AuditLog entry.
+func ApplyDocumentReviewTx(tx *gorm.DB, projectID uuid.UUID, doc *models.DrawingDocument, action, reason, sourceLabel, ip string, exceededFree bool) error {
+	now := time.Now()
+	if sourceLabel == "" {
+		sourceLabel = "لابی کارفرما"
+	}
+	if action == "APPROVED" {
+		doc.Status = models.DocApproved
+		if doc.CurrentVersionID != nil {
+			_ = tx.Model(&models.DrawingVersion{}).Where("id = ?", *doc.CurrentVersionID).Updates(map[string]any{
+				"status":      models.VerApproved,
+				"review_note": reason,
+				"reviewed_at": now,
+			}).Error
+		}
+
+		var steps []models.ProjectStep
+		_ = tx.Where("project_id = ?", projectID).Order("order_index ASC, created_at ASC").Find(&steps).Error
+		isUTMDoc := strings.Contains(strings.ToLower(doc.Title), "utm") || strings.Contains(doc.Title, "نقشه‌برداری") || strings.Contains(doc.Title, "نقشه برداری")
+		lastCompletedIdx := -1
+
+		// 1. If the document is directly linked to a step, complete it
+		if doc.StepID != nil {
+			for i := range steps {
+				if steps[i].ID == *doc.StepID && steps[i].Status != models.StepStatusCompleted && steps[i].Status != models.StepStatusSkipped {
+					steps[i].Status = models.StepStatusCompleted
+					steps[i].CompletedAt = &now
+					steps[i].Note = "تایید خودکار نقشه توسط کارفرما (" + sourceLabel + ")"
+					_ = tx.Save(&steps[i]).Error
+					lastCompletedIdx = i
+					break
+				}
+			}
+		}
+
+		// 2. For architectural PLAN / PLAN_P1 / PLAN_P2 approvals, also auto-complete the "تایید کارفرما" step (NOT UTM!)
+		if isArchitecturalPlanCategory(doc.Category) && !isUTMDoc {
+			for i := range steps {
+				s := &steps[i]
+				isUTM := strings.Contains(strings.ToLower(s.Title), "utm") || strings.Contains(s.Title, "نقشه‌برداری") || strings.Contains(s.Title, "نقشه برداری")
+				if isUTM || s.Status == models.StepStatusCompleted || s.Status == models.StepStatusSkipped {
+					continue
+				}
+				if s.RequiresClientApproval || strings.Contains(s.Title, "تایید کارفرما") || (s.Status == models.StepStatusWaitingClient && s.BallInCourt == models.OwnerClient) {
+					s.Status = models.StepStatusCompleted
+					s.CompletedAt = &now
+					s.Note = "تایید خودکار پس از تایید نقشه (" + sourceLabel + ")"
+					_ = tx.Save(s).Error
+					if i > lastCompletedIdx {
+						lastCompletedIdx = i
+					}
+					break
+				}
+			}
+		} else if isUTMDoc {
+			for i := range steps {
+				s := &steps[i]
+				if s.Status == models.StepStatusCompleted || s.Status == models.StepStatusSkipped {
+					continue
+				}
+				if strings.Contains(strings.ToLower(s.Title), "utm") || strings.Contains(s.Title, "نقشه‌برداری") || strings.Contains(s.Title, "نقشه برداری") {
+					s.Status = models.StepStatusCompleted
+					s.CompletedAt = &now
+					s.Note = "تایید خودکار نقشه‌برداری UTM (" + sourceLabel + ")"
+					_ = tx.Save(s).Error
+					if i > lastCompletedIdx {
+						lastCompletedIdx = i
+					}
+					break
+				}
+			}
+		}
+
+		// Activate the next pending step sequentially
+		if lastCompletedIdx != -1 {
+			for j := lastCompletedIdx + 1; j < len(steps); j++ {
+				if steps[j].Status == models.StepStatusPending {
+					steps[j].Status = models.StepStatusInProgress
+					_ = tx.Save(&steps[j]).Error
+					break
+				}
+			}
+		}
+		_ = recalculateProject(tx, projectID)
+	} else {
+		doc.Status = models.DocRevisionRequested
+		if doc.CurrentVersionID != nil {
+			_ = tx.Model(&models.DrawingVersion{}).Where("id = ?", *doc.CurrentVersionID).Updates(map[string]any{
+				"status":      models.VerRejected,
+				"review_note": reason,
+				"reviewed_at": now,
+			}).Error
+		}
+		// AUTO-SYNC: Bounce project back to architect (OFFICE) and RE-OPEN linked/approval step if previously COMPLETED
+		if doc.StepID != nil {
+			_ = tx.Model(&models.ProjectStep{}).
+				Where("id = ? AND project_id = ?", *doc.StepID, projectID).
+				Updates(map[string]any{
+					"status":        models.StepStatusInProgress,
+					"ball_in_court": models.OwnerOffice,
+					"completed_at":  nil,
+					"note":          "بازگشایی خودکار جهت اعمال اصلاحیه کارفرما (" + sourceLabel + "): " + reason,
+				}).Error
+		}
+		_ = tx.Model(&models.ProjectStep{}).
+			Where("project_id = ? AND (requires_client_approval = ? OR title LIKE ?) AND status IN ?",
+				projectID, true, "%تایید کارفرما%", []models.StepStatus{models.StepStatusCompleted, models.StepStatusWaitingClient}).
+			Updates(map[string]any{
+				"status":        models.StepStatusInProgress,
+				"ball_in_court": models.OwnerOffice,
+				"completed_at":  nil,
+			}).Error
+		_ = recalculateProject(tx, projectID)
+		_ = tx.Model(&models.Project{}).Where("id = ?", projectID).Updates(map[string]any{
+			"status":        models.ProjectStatusActive,
+			"ball_in_court": models.OwnerOffice,
+		}).Error
+	}
+
+	if err := tx.Save(doc).Error; err != nil {
+		return err
+	}
+
+	return tx.Create(&models.AuditLog{
+		IP:         ip,
+		Action:     "CLIENT_DOCUMENT_" + action,
+		EntityType: "drawing_document",
+		EntityID:   doc.ID.String(),
+		MetaJSON: models.JSONB{
+			"project_id":    projectID.String(),
+			"reason":        reason,
+			"source":        sourceLabel,
+			"exceeded_free": exceededFree,
+		},
+	}).Error
+}
+
 func (h *LobbyHandler) ReviewDocument(c *fiber.Ctx) error {
 	projectID := middleware.GetLobbyProjectUUID(c)
 	if projectID == nil {
@@ -286,138 +429,9 @@ func (h *LobbyHandler) ReviewDocument(c *fiber.Ctx) error {
 
 	maxFree := getSettingInt(h.db, "revisions.max_free", 3)
 	exceededFree := body.Action == "REVISION_REQUESTED" && doc.RevisionCount >= maxFree
-	now := time.Now()
 
 	err = h.db.Transaction(func(tx *gorm.DB) error {
-		if body.Action == "APPROVED" {
-			doc.Status = models.DocApproved
-			if doc.CurrentVersionID != nil {
-				_ = tx.Model(&models.DrawingVersion{}).Where("id = ?", *doc.CurrentVersionID).Updates(map[string]any{
-					"status":      models.VerApproved,
-					"review_note": body.Reason,
-					"reviewed_at": now,
-				}).Error
-			}
-
-			// AUTO-SYNC: Mark the linked drawing step AND the matching client approval step as COMPLETED
-			var steps []models.ProjectStep
-			_ = tx.Where("project_id = ?", *projectID).Order("order_index ASC, created_at ASC").Find(&steps).Error
-			isUTMDoc := strings.Contains(strings.ToLower(doc.Title), "utm") || strings.Contains(doc.Title, "نقشه‌برداری") || strings.Contains(doc.Title, "نقشه برداری")
-			lastCompletedIdx := -1
-
-			// 1. If the document is directly linked to a step (e.g., طراحی فاز ۱ معماری), complete it
-			if doc.StepID != nil {
-				for i := range steps {
-					if steps[i].ID == *doc.StepID && steps[i].Status != models.StepStatusCompleted && steps[i].Status != models.StepStatusSkipped {
-						steps[i].Status = models.StepStatusCompleted
-						steps[i].CompletedAt = &now
-						steps[i].Note = "تایید خودکار نقشه توسط کارفرما در لابی"
-						_ = tx.Save(&steps[i]).Error
-						lastCompletedIdx = i
-						break
-					}
-				}
-			}
-
-			// 2. For architectural PLAN approvals, also auto-complete the "تایید کارفرما" step (NOT UTM!)
-			if doc.Category == models.CatPlan && !isUTMDoc {
-				for i := range steps {
-					s := &steps[i]
-					isUTM := strings.Contains(strings.ToLower(s.Title), "utm") || strings.Contains(s.Title, "نقشه‌برداری") || strings.Contains(s.Title, "نقشه برداری")
-					if isUTM || s.Status == models.StepStatusCompleted || s.Status == models.StepStatusSkipped {
-						continue
-					}
-					if s.RequiresClientApproval || strings.Contains(s.Title, "تایید کارفرما") || (s.Status == models.StepStatusWaitingClient && s.BallInCourt == models.OwnerClient) {
-						s.Status = models.StepStatusCompleted
-						s.CompletedAt = &now
-						s.Note = "تایید خودکار پس از تایید نقشه در لابی کارفرما"
-						_ = tx.Save(s).Error
-						if i > lastCompletedIdx {
-							lastCompletedIdx = i
-						}
-						break
-					}
-				}
-			} else if isUTMDoc {
-				// For UTM doc approvals, complete the UTM step specifically
-				for i := range steps {
-					s := &steps[i]
-					if s.Status == models.StepStatusCompleted || s.Status == models.StepStatusSkipped {
-						continue
-					}
-					if strings.Contains(strings.ToLower(s.Title), "utm") || strings.Contains(s.Title, "نقشه‌برداری") || strings.Contains(s.Title, "نقشه برداری") {
-						s.Status = models.StepStatusCompleted
-						s.CompletedAt = &now
-						s.Note = "تایید خودکار نقشه‌برداری UTM توسط کارفرما"
-						_ = tx.Save(s).Error
-						if i > lastCompletedIdx {
-							lastCompletedIdx = i
-						}
-						break
-					}
-				}
-			}
-
-			// Activate the next pending step sequentially
-			if lastCompletedIdx != -1 {
-				for j := lastCompletedIdx + 1; j < len(steps); j++ {
-					if steps[j].Status == models.StepStatusPending {
-						steps[j].Status = models.StepStatusInProgress
-						_ = tx.Save(&steps[j]).Error
-						break
-					}
-				}
-			}
-			_ = recalculateProject(tx, *projectID)
-		} else {
-			doc.Status = models.DocRevisionRequested
-			if doc.CurrentVersionID != nil {
-				_ = tx.Model(&models.DrawingVersion{}).Where("id = ?", *doc.CurrentVersionID).Updates(map[string]any{
-					"status":      models.VerRejected,
-					"review_note": body.Reason,
-					"reviewed_at": now,
-				}).Error
-			}
-			// AUTO-SYNC: Bounce project back to architect (OFFICE) and RE-OPEN linked/approval step if previously COMPLETED
-			if doc.StepID != nil {
-				_ = tx.Model(&models.ProjectStep{}).
-					Where("id = ? AND project_id = ?", *doc.StepID, *projectID).
-					Updates(map[string]any{
-						"status":        models.StepStatusInProgress,
-						"ball_in_court": models.OwnerOffice,
-						"completed_at":  nil,
-						"note":          "بازگشایی خودکار جهت اعمال اصلاحیه کارفرما: " + body.Reason,
-					}).Error
-			}
-			_ = tx.Model(&models.ProjectStep{}).
-				Where("project_id = ? AND (requires_client_approval = ? OR title LIKE ?) AND status IN ?",
-					*projectID, true, "%تایید کارفرما%", []models.StepStatus{models.StepStatusCompleted, models.StepStatusWaitingClient}).
-				Updates(map[string]any{
-					"status":        models.StepStatusInProgress,
-					"ball_in_court": models.OwnerOffice,
-					"completed_at":  nil,
-				}).Error
-			_ = recalculateProject(tx, *projectID)
-			_ = tx.Model(&models.Project{}).Where("id = ?", *projectID).Updates(map[string]any{
-				"status":        models.ProjectStatusActive,
-				"ball_in_court": models.OwnerOffice,
-			}).Error
-		}
-		if err := tx.Save(&doc).Error; err != nil {
-			return err
-		}
-
-		return tx.Create(&models.AuditLog{
-			IP:         middleware.GetRealIP(c),
-			Action:     "CLIENT_DOCUMENT_" + body.Action,
-			EntityType: "drawing_document",
-			EntityID:   doc.ID.String(),
-			MetaJSON: models.JSONB{
-				"project_id":    projectID.String(),
-				"reason":        body.Reason,
-				"exceeded_free": exceededFree,
-			},
-		}).Error
+		return ApplyDocumentReviewTx(tx, *projectID, &doc, body.Action, body.Reason, "لابی کارفرما", middleware.GetRealIP(c), exceededFree)
 	})
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "خطا در ثبت نظر کارفرما"})

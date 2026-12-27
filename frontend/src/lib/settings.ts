@@ -64,6 +64,7 @@ export interface SystemSettings {
   "telegram.webhook_secret"?: string;
   "eitaa.api_token"?: string;
   "eitaa.default_chat_id"?: string;
+  "eitaa.webhook_secret"?: string;
   "whatsapp.api_url"?: string;
   "whatsapp.api_key"?: string;
   "whatsapp.webhook_secret"?: string;

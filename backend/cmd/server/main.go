@@ -138,9 +138,12 @@ func main() {
 	api.Get("/public/portfolio", portfolioHandler.PublicPortfolio)
 	api.Post("/public/consultation", authLimiter, portfolioHandler.CreateConsultation)
 
-	// Inbound Messenger Webhooks (Telegram & WhatsApp)
+	// Inbound Messenger Webhooks (Telegram, WhatsApp & Eitaa)
+	docHandler.SetMessengerHandler(messengerHandler)
+	partnerHandler.SetMessengerHandler(messengerHandler)
 	api.Post("/webhooks/telegram/:secret", messengerHandler.TelegramWebhook)
 	api.Post("/webhooks/whatsapp/:secret", messengerHandler.WhatsAppWebhook)
+	api.Post("/webhooks/eitaa/:secret", messengerHandler.EitaaWebhook)
 
 	// Phase 3: Client Lobby
 	api.Post("/lobby/auth", authLimiter, lobbyHandler.Auth)
