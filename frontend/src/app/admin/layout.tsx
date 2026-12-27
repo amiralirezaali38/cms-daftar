@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Briefcase,
   Building2,
+  Calculator,
   CalendarDays,
   FileText,
   FolderKanban,
@@ -20,6 +21,7 @@ import {
   Menu,
   MessageSquare,
   PhoneCall,
+  Puzzle,
   Search,
   Settings,
   Smartphone,
@@ -65,8 +67,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       }
     }
     load();
+    const onSettingsUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<SystemSettings>).detail;
+      if (detail) setSettings((prev) => ({ ...prev, ...detail }));
+    };
+    window.addEventListener("daftar-settings-updated", onSettingsUpdated);
     return () => {
       active = false;
+      window.removeEventListener("daftar-settings-updated", onSettingsUpdated);
     };
   }, [router, pathname]);
 
@@ -98,19 +106,32 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const allNavItems: NavItem[] = [
     { href: "/admin", label: "پیشخوان", icon: LayoutDashboard, visible: true },
-    { href: "/admin/projects", label: "پروژه‌ها و صف", icon: FolderKanban, visible: true },
+    { href: "/admin/projects", label: "پروژه‌ها", icon: FolderKanban, visible: true },
+    {
+      href: "/admin/pricing",
+      label: "ماشین‌حساب تعرفه",
+      icon: Calculator,
+      visible: settings["modules.pricing"] !== false,
+    },
+    {
+      href: "/admin/calendar",
+      label: "تقویم و یادآورها",
+      icon: CalendarDays,
+      visible: Boolean(settings["workflow.conflict_calendar"]),
+    },
+    {
+      href: "/admin/modules",
+      label: "افزونه‌ها و قابلیت‌ها",
+      icon: Puzzle,
+      visible: true,
+      allowedRoles: ["OWNER"],
+    },
     {
       href: "/admin/templates",
       label: "قالب‌ساز مراحل",
       icon: Layers,
-      visible: true,
+      visible: Boolean(settings["modules.templates"]),
       allowedRoles: ["OWNER", "TECH_PARTNER"],
-    },
-    {
-      href: "/admin/calendar",
-      label: "تقویم تداخل‌ها",
-      icon: CalendarDays,
-      visible: Boolean(settings["workflow.conflict_calendar"]),
     },
     {
       href: "/admin/finance",
@@ -130,20 +151,20 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       href: "/admin/team",
       label: "تیم و دسترسی‌ها",
       icon: Users,
-      visible: Boolean(settings["modules.team"]) && settings["team.mode"] === "TEAM",
+      visible: Boolean(settings["modules.team"]),
       allowedRoles: ["OWNER"],
     },
     {
       href: "/admin/drafts",
       label: "کارتابل پیش‌نویس‌ها",
       icon: Inbox,
-      visible: true,
+      visible: Boolean(settings["modules.drafts"]) || Boolean(settings["modules.team"]),
     },
     {
       href: "/admin/sms",
       label: "پیامک و یادآور هوشمند",
       icon: MessageSquare,
-      visible: true,
+      visible: Boolean(settings["modules.sms_panel"]),
       allowedRoles: ["OWNER", "TECH_PARTNER"],
     },
     {
@@ -175,13 +196,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       allowedRoles: ["OWNER", "TECH_PARTNER", "SECRETARY"],
     },
     {
-      href: "/admin/license",
-      label: "مدیریت لایسنس",
-      icon: KeyRound,
-      visible: true,
-      allowedRoles: ["OWNER"],
-    },
-    {
       href: "/admin/settings",
       label: "تنظیمات سامانه",
       icon: Settings,
@@ -192,6 +206,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const navItems = allNavItems.filter((item) => item.visible && isRoleAllowed(item.allowedRoles));
 
   const ROLE_ROUTE_GUARDS: Array<{ prefix: string; allowed: Array<UserProfile["role"]> }> = [
+    { prefix: "/admin/modules", allowed: ["OWNER"] },
     { prefix: "/admin/team", allowed: ["OWNER"] },
     { prefix: "/admin/settings", allowed: ["OWNER"] },
     { prefix: "/admin/license", allowed: ["OWNER"] },
@@ -310,6 +325,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   );
 
   const pageTitle = (() => {
+    if (pathname === "/admin/modules") return "افزونه‌ها و قابلیت‌ها";
+    if (pathname === "/admin/pricing") return "ماشین‌حساب آنلاین تعرفه";
     if (pathname === "/admin/settings") return "تنظیمات و Feature Flags";
     if (pathname.startsWith("/admin/projects/new")) return "ثبت پروژه جدید";
     if (pathname.startsWith("/admin/projects/")) return "مدیریت مراحل پروژه";

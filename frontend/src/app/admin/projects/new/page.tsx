@@ -27,6 +27,26 @@ export default function NewProjectPage() {
   const [dueDate, setDueDate] = useState("");
   const [templateId, setTemplateId] = useState("");
   const [contractAmount, setContractAmount] = useState("37500000");
+  const [priceFromQuery, setPriceFromQuery] = useState(false);
+
+  // Prefill from Pricing Calculator query params if present
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const qUsage = sp.get("usage");
+    const qArea = sp.get("area");
+    const qFloors = sp.get("floors");
+    const qDue = sp.get("due");
+    const qPrice = sp.get("price");
+    if (qUsage) setUsageType(qUsage);
+    if (qArea) setAreaSqm(qArea);
+    if (qFloors) setFloors(qFloors);
+    if (qDue) setDueDate(qDue);
+    if (qPrice) {
+      setContractAmount(qPrice);
+      setPriceFromQuery(true);
+    }
+  }, []);
 
   // Auto-suggest contract price by usage_type × area_sqm
   const USAGE_RATE_PER_SQM: Record<string, number> = {
@@ -41,6 +61,10 @@ export default function NewProjectPage() {
     تاسیسات: 100000,
   };
   useEffect(() => {
+    if (priceFromQuery) {
+      setPriceFromQuery(false);
+      return;
+    }
     const rate = USAGE_RATE_PER_SQM[usageType] || 150000;
     const area = Number(areaSqm) || 0;
     if (area > 0) {

@@ -4,11 +4,49 @@ export type StampPosition = "bottom-left" | "bottom-right" | "top-left" | "top-r
 export type SmsMode = "AUTO" | "MANUAL" | "HYBRID";
 export type FinanceVisibility = "FULL" | "WARNING_ONLY" | "OFF";
 
+export interface PricingTariffs {
+  usage_rates: Record<string, number>;
+  discipline_shares: Record<string, number>; // percentage of total contract
+  floor_5_plus_pct: number;
+  floor_8_plus_pct: number;
+  urgent_15d_pct: number;
+  urgent_30d_pct: number;
+}
+
+export const DEFAULT_PRICING_TARIFFS: PricingTariffs = {
+  usage_rates: {
+    مسکونی: 150000,
+    تجاری: 250000,
+    "تجاری-مسکونی": 220000,
+    ویلایی: 220000,
+    بازسازی: 180000,
+    اداری: 200000,
+    سوله: 90000,
+    سازه: 120000,
+    تاسیسات: 100000,
+  },
+  discipline_shares: {
+    معماری: 35,
+    سازه: 25,
+    مکانیک: 15,
+    برق: 12,
+    نما: 13,
+  },
+  floor_5_plus_pct: 10,
+  floor_8_plus_pct: 20,
+  urgent_15d_pct: 20,
+  urgent_30d_pct: 10,
+};
+
 export interface SystemSettings {
   "office.name": string;
   "office.license_no": string;
   "office.logo_url": string;
 
+  "modules.pricing"?: boolean;
+  "modules.templates"?: boolean;
+  "modules.drafts"?: boolean;
+  "modules.sms_panel"?: boolean;
   "modules.finance": boolean;
   "modules.portfolio": boolean;
   "modules.partners": boolean;
@@ -16,6 +54,8 @@ export interface SystemSettings {
   "modules.digital_stamp": boolean;
   "modules.pdf_report": boolean;
   "modules.pwa": boolean;
+
+  "pricing.tariffs"?: PricingTariffs;
 
   "workflow.templates": string[];
   "workflow.queue_mode": QueueMode;
@@ -51,13 +91,19 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   "office.license_no": "",
   "office.logo_url": "",
 
-  "modules.finance": true,
-  "modules.portfolio": true,
-  "modules.partners": true,
-  "modules.team": true,
+  "modules.pricing": true,
+  "modules.templates": false,
+  "modules.drafts": false,
+  "modules.sms_panel": false,
+  "modules.finance": false,
+  "modules.portfolio": false,
+  "modules.partners": false,
+  "modules.team": false,
   "modules.digital_stamp": false,
-  "modules.pdf_report": true,
+  "modules.pdf_report": false,
   "modules.pwa": true,
+
+  "pricing.tariffs": DEFAULT_PRICING_TARIFFS,
 
   "workflow.templates": ["residential_5", "supervision"],
   "workflow.queue_mode": "FIFO",
